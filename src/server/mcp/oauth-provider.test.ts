@@ -5,8 +5,10 @@ import {
   type OAuthProviderOptions,
   type TokenExchangeCallbackOptions,
 } from "@cloudflare/workers-oauth-provider";
+import type * as WorkersOAuthProvider from "@cloudflare/workers-oauth-provider";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { resolveHostedContext } from "@/middleware/ensure-user/hosted";
 import { createOpenSeoOAuthProvider } from "./oauth-provider";
 
 const mocks = vi.hoisted(() => ({
@@ -17,52 +19,17 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("cloudflare:workers", () => ({
   waitUntil: (promise: Promise<unknown>) => void promise,
+  // oxlint-disable-next-line typescript/no-extraneous-class -- runtime shim for the real provider's exported classes
+  WorkerEntrypoint: class {},
   // api-key-auth pulls the db client into this module graph; it reads env at
   // module load.
   env: {},
 }));
 
-// The whole module is doubled because the real one imports "cloudflare:workers"
-// at top level, which vitest's node environment cannot load even via
-// importOriginal. The error-class doubles must stay signature-compatible with
-// the real AuthorizationError/OAuthError.
-vi.mock("@cloudflare/workers-oauth-provider", () => {
-  class AuthorizationError extends Error {
-    readonly description: string;
-    readonly redirectUri?: string;
-    readonly state?: string;
-    readonly issuer?: string;
-
-    constructor(
-      readonly code: string,
-      options: {
-        description: string;
-        redirectUri?: string;
-        state?: string;
-        issuer?: string;
-      },
-    ) {
-      super(options.description);
-      this.description = options.description;
-      this.redirectUri = options.redirectUri;
-      this.state = options.state;
-      this.issuer = options.issuer;
-    }
-  }
-
-  class OAuthError extends Error {
-    constructor(
-      readonly code: string,
-      options?: { description?: string },
-    ) {
-      super(options?.description);
-    }
-  }
-
+vi.mock("@cloudflare/workers-oauth-provider", async (importOriginal) => {
+  const actual = await importOriginal<typeof WorkersOAuthProvider>();
   return {
-    AuthorizationError,
-    GrantType: { REFRESH_TOKEN: "refresh_token" },
-    OAuthError,
+    ...actual,
     OAuthProvider: class {
       constructor(options: OAuthProviderOptions<unknown>) {
         mocks.options.push(options);
@@ -97,6 +64,8 @@ vi.mock("@/middleware/ensure-user/hosted", () => ({
 
 vi.mock("@/server/features/activation/mcpActivation", () => ({
   recordMcpAuthorized: vi.fn(),
+  completeOnboardingFromAgent: vi.fn(),
+  markMcpConnected: vi.fn(),
 }));
 
 vi.mock("@/server/lib/posthog", () => ({
@@ -121,14 +90,15 @@ async function dispatch(
   return provider.fetch(request, {} as never, executionContext);
 }
 
-function tokenExchangeOptions(
-  requestedScope: string[],
-): TokenExchangeCallbackOptions {
+function tokenExchangeOptions(requestedScope: string[]) {
   return {
     grantType: GrantType.REFRESH_TOKEN,
     clientId: "client-1",
+    subjectClientId: "client-1",
     userId: "user-1",
     grantId: "grant-1",
+    resource: "https://app.openseo.so/mcp",
+    env: {},
     scope: ["offline_access", "mcp"],
     requestedScope,
     props: {
@@ -141,7 +111,7 @@ function tokenExchangeOptions(
         scopes: ["offline_access", "mcp"],
       },
     },
-  };
+  } satisfies TokenExchangeCallbackOptions<unknown>;
 }
 
 async function invokeDefaultHandler(
@@ -178,6 +148,9 @@ describe("OpenSEO OAuth provider configuration", () => {
     mocks.options.length = 0;
     mocks.requests.length = 0;
     mocks.purges.length = 0;
+    vi.mocked(resolveHostedContext).mockRejectedValue(
+      new Error("UNAUTHENTICATED"),
+    );
   });
 
   it("binds tokens and protected-resource metadata to the canonical MCP URL", async () => {
@@ -214,6 +187,26 @@ describe("OpenSEO OAuth provider configuration", () => {
       },
     });
   });
+
+  it.each([
+    { guestClaimToken: "retired" },
+    { userEmail: "former@guest.openseo.invalid" },
+  ])(
+    "rejects refresh of an otherwise valid former guest grant (%o)",
+    async (legacy) => {
+      const provider = createOpenSeoOAuthProvider(() => new Response("app"));
+      await dispatch(provider, new Request("https://app.openseo.so/health"));
+      const callback = mocks.options[0]?.tokenExchangeCallback;
+      if (!callback) throw new Error("Missing token exchange callback");
+      const options = tokenExchangeOptions(["mcp"]);
+      const props = {
+        openSeoAuth: { ...options.props.openSeoAuth, ...legacy },
+      };
+      expect(() => callback({ ...options, props })).toThrowError(
+        expect.objectContaining({ code: "invalid_grant" }),
+      );
+    },
+  );
 
   it("lets the provider issue Perplexity a real client secret", async () => {
     const provider = createOpenSeoOAuthProvider(() => new Response("app"));
@@ -317,5 +310,55 @@ describe("OpenSEO OAuth provider configuration", () => {
         },
       ),
     ).rejects.toThrow("internal storage detail");
+  });
+
+  it("leaves the former guest endpoint to the app router", async () => {
+    const provider = createOpenSeoOAuthProvider(
+      () => new Response(null, { status: 404 }),
+    );
+    await dispatch(provider, new Request("https://app.openseo.so/health"));
+    const response = await invokeDefaultHandler(
+      new Request("https://app.openseo.so/api/oauth/guest", { method: "POST" }),
+      {},
+    );
+    expect(response.status).toBe(404);
+  });
+
+  it("sends every signed-out client to sign in and preserves its authorization request", async () => {
+    const provider = createOpenSeoOAuthProvider(() => new Response("app"));
+    await dispatch(provider, new Request("https://app.openseo.so/health"));
+    const authorize = async (query: string, clientId = "client-1") => {
+      const response = await invokeDefaultHandler(
+        new Request(`https://app.openseo.so/api/auth/oauth2/authorize${query}`),
+        {
+          OAUTH_PROVIDER: {
+            parseAuthRequest: () =>
+              Promise.resolve({
+                clientId,
+                redirectUri: "https://chatgpt.com/callback",
+              }),
+          },
+        },
+      );
+      return new URL(response.headers.get("Location") ?? "");
+    };
+
+    const ordinary = await authorize("?state=1");
+    expect(ordinary.pathname).toBe("/sign-in");
+    expect(ordinary.searchParams.get("redirect")).toBe(
+      "/api/auth/oauth2/authorize?state=1",
+    );
+
+    const signIn = await authorize("?state=1&target_flow=chatgpt_siwc");
+    expect(signIn.pathname).toBe("/sign-in");
+    expect(signIn.searchParams.get("redirect")).toBe(
+      "/api/auth/oauth2/authorize?state=1&target_flow=chatgpt_siwc",
+    );
+
+    const cimdSignIn = await authorize(
+      "?state=2",
+      "HTTPS://agent.example/agent.json",
+    );
+    expect(cimdSignIn.pathname).toBe("/sign-in");
   });
 });

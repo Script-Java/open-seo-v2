@@ -2,15 +2,21 @@ import { Outlet, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import {
   AuthPageShell,
-  authRedirectSearchSchema,
+  signUpPlanSearchSchema,
 } from "@/client/features/auth/AuthPage";
+import { wordmarkPreloadLinks } from "@/client/components/Wordmark";
 import { useSession } from "@/lib/auth-client";
 import { PageLoading } from "@/client/components/Spinner";
-import { isHostedClientAuthMode } from "@/lib/auth-mode";
-import { getCurrentAuthRedirect, isDocumentRoute } from "@/lib/auth-redirect";
+import { usesBetterAuthClient } from "@/lib/auth-mode";
+import {
+  getCurrentAuthRedirect,
+  getExistingAccountRedirect,
+  isDocumentRoute,
+} from "@/lib/auth-redirect";
 
 export const Route = createFileRoute("/_auth")({
-  validateSearch: authRedirectSearchSchema,
+  head: () => ({ links: wordmarkPreloadLinks }),
+  validateSearch: signUpPlanSearchSchema,
   component: AuthPageLayout,
 });
 
@@ -19,8 +25,11 @@ function AuthPageLayout() {
   const navigate = useNavigate();
   const { data: session, isPending } = useSession();
   const [hasResolvedSession, setHasResolvedSession] = useState(false);
-  const isHostedMode = isHostedClientAuthMode();
-  const redirectTo = getCurrentAuthRedirect(search.redirect);
+  const hasAccounts = usesBetterAuthClient();
+  const redirectTo = getExistingAccountRedirect(
+    getCurrentAuthRedirect(search.redirect),
+    search.plan,
+  );
 
   useEffect(() => {
     if (!isPending) setHasResolvedSession(true);
@@ -46,7 +55,7 @@ function AuthPageLayout() {
 
   // Loading the session, or handing a signed-in user off to the destination.
   if (
-    isHostedMode &&
+    hasAccounts &&
     ((isPending && !hasResolvedSession) || session?.user?.id)
   ) {
     return <PageLoading />;

@@ -174,11 +174,50 @@ const UPSTREAM_FAILURE_STATUS_CODES = new Set([
   50402, // Target page took too long to respond.
 ]);
 
-function isUpstreamServerErrorTask(task: DataforseoTaskLike): boolean {
+export function isUpstreamFailureStatus(
+  statusCode: number | undefined,
+): boolean {
   return (
-    task.status_code !== undefined &&
-    UPSTREAM_FAILURE_STATUS_CODES.has(task.status_code)
+    statusCode !== undefined && UPSTREAM_FAILURE_STATUS_CODES.has(statusCode)
   );
+}
+
+/**
+ * Error for a response whose top-level status isn't a success. DataForSEO
+ * reports whole-request outages there too (a top-level 50000 "Internal Server
+ * Error."), so those classify as UPSTREAM_UNAVAILABLE exactly like a failed
+ * task does.
+ */
+export function failedResponseError<T extends DataforseoTaskLike>(
+  response: DataforseoResponseLike<T> | null,
+  fallbackMessage: string,
+): AppError {
+  const message = response?.status_message || fallbackMessage;
+  return new AppError(
+    isUpstreamFailureStatus(response?.status_code)
+      ? "UPSTREAM_UNAVAILABLE"
+      : "INTERNAL_ERROR",
+    message,
+  );
+}
+
+// Keep timing and outage logs on the same operation label. Query strings,
+// location arguments and paid task receipts belong to the request only.
+export function dataforseoOperation(path: string): string {
+  return path.split("?")[0].replace(/\/(task_get|locations)\/.*/, "/$1");
+}
+
+// A failed response has no task path. Use the operation from the request.
+export function warnIfUpstreamResponseFailed(
+  response: DataforseoResponseLike<DataforseoTaskLike> | null,
+  operation: string,
+): void {
+  if (!isUpstreamFailureStatus(response?.status_code)) return;
+  console.warn("dataforseo.upstream-response-failed", {
+    event: "dataforseo.upstream-response-failed",
+    path: operation,
+    status: response?.status_code,
+  });
 }
 
 /** Task lifecycle codes meaning "not done yet": Task Created / Task Handed /
@@ -209,7 +248,8 @@ type AssertOkOptions = {
  * returns that (SDK-typed) task. The single status / billing ladder shared by
  * every endpoint:
  *  - access / balance failure -> classified AppError
- *  - DataForSEO's own backend erring (5xxxx) -> UPSTREAM_UNAVAILABLE
+ *  - DataForSEO's own backend erring, on the response or the task ->
+ *    UPSTREAM_UNAVAILABLE
  *  - charged-but-failed task (cost present) -> DataforseoChargedTaskError
  */
 export function assertOk<T extends DataforseoTaskLike>(
@@ -229,7 +269,7 @@ export function assertOk<T extends DataforseoTaskLike>(
     const message = response.status_message || "DataForSEO request failed";
     throw (
       classify?.(response.status_code, message, classifyPath ?? "") ??
-      new AppError("INTERNAL_ERROR", message)
+      failedResponseError(response, message)
     );
   }
 
@@ -247,16 +287,14 @@ export function assertOk<T extends DataforseoTaskLike>(
     if (classified) throw classified;
 
     const detailedMessage = describeInvalidField(message, task);
-    const isUpstreamFailure = isUpstreamServerErrorTask(task);
-    // UPSTREAM_UNAVAILABLE is non-reportable, and the error handlers only log
-    // what they capture, so warn here to keep the provider's failure rate — and
-    // the only remaining record of the message — visible in Workers
-    // Observability. Warn, not error: there is nothing in the app to fix.
+    const isUpstreamFailure = isUpstreamFailureStatus(task.status_code);
+    // Non-reportable outages still count toward the provider's failure rate.
+    // Free-form messages can echo the customer's search.
     if (isUpstreamFailure)
       console.warn("dataforseo.upstream-task-failed", {
-        path,
+        event: "dataforseo.upstream-task-failed",
+        path: dataforseoOperation(path),
         status: task.status_code,
-        message: task.status_message,
       });
     const code: ErrorCode = isUpstreamFailure
       ? "UPSTREAM_UNAVAILABLE"

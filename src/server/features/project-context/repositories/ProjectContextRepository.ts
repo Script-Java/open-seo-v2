@@ -1,23 +1,22 @@
 import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import type { runBatch } from "@/db/runBatch";
+import type { BatchExecutor as Tx } from "@/db/runBatch";
 import {
   projectCompetitors,
   projectContextSections,
   projectKeyPages,
   projectResearchLog,
+  projects,
 } from "@/db/schema";
 import type {
   ContextAuthor,
   KeyPageRole,
 } from "@/types/schemas/projectContext";
 
-// Backing store for project memory. Every surface (settings UI, MCP tools, SAM)
+// Backing store for project memory. Every surface (settings UI, MCP tools)
 // reads and writes these same rows through ProjectContextService. Reads execute
 // directly; writes are statement builders the service runs atomically inside
 // one `runBatch`, so a failing op can't leave the project half-updated.
-
-type Tx = Parameters<Parameters<typeof runBatch>[0]>[0];
 
 type CompetitorRow = {
   domain: string;
@@ -45,6 +44,22 @@ function chunk<T>(items: T[], size: number): T[][] {
     out.push(items.slice(i, i + size));
   }
   return out;
+}
+
+async function getBrandName(projectId: string) {
+  const [row] = await db
+    .select({ brandName: projects.brandName })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  return row?.brandName ?? null;
+}
+
+function setBrandName(tx: Tx, projectId: string, brandName: string | null) {
+  return tx
+    .update(projects)
+    .set({ brandName })
+    .where(eq(projects.id, projectId));
 }
 
 async function listSections(projectId: string) {
@@ -267,6 +282,8 @@ function pruneResearchLogBefore(tx: Tx, projectId: string, entryDate: string) {
 }
 
 export const ProjectContextRepository = {
+  getBrandName,
+  setBrandName,
   listSections,
   upsertSection,
   deleteSection,

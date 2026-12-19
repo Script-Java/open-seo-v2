@@ -5,6 +5,8 @@ import { z } from "zod";
 import { GscService } from "@/server/features/gsc/services/GscService";
 import { suggestGscSite } from "@/server/features/google/propertyMatch";
 import { hasGoogleOAuthConfig } from "@/server/features/google/oauth-config";
+import { getGoogleAccessMode } from "@/server/features/google/googleAccess";
+import { getGatewayGoogleConnectUrl } from "@/server/features/google/gatewayGoogle";
 import {
   createGoogleAuthorizationUrl,
   GSC_INTEGRATION,
@@ -12,7 +14,9 @@ import {
 import { hasOrgPermission } from "@/lib/org-permissions";
 import { requireOrgPermission } from "@/server/auth/org-gate";
 import { captureServerEvent } from "@/server/lib/posthog";
+import { markOnboardingMilestone } from "@/server/email/onboarding-drip";
 import { getPublicOrigin } from "@/server/mcp/public-origin";
+import { captureMetaSetupStep, MetaSetupEvent } from "@/server/referrals/meta";
 import {
   requireAuthenticatedContext,
   requireProjectContext,
@@ -52,6 +56,8 @@ export const getGscConnection = createServerFn({ method: "POST" })
       currentUserHasGrant,
       googleOAuthConfigured,
       siteUrl: connection?.siteUrl ?? null,
+      platform: connection?.platform ?? null,
+      platformHandle: connection?.platformHandle ?? null,
       connectedByEmail: connection?.connectedAccountEmail ?? null,
       connectedAt: connection?.createdAt ?? null,
     };
@@ -83,6 +89,7 @@ export const listGscSites = createServerFn({ method: "POST" })
         email: grant.email,
         requiresReconnect: grant.requiresReconnect,
         propertiesUnavailable: grant.propertiesUnavailable,
+        apiDisabled: grant.apiDisabled,
         sites: grant.sites.map((site) => {
           const isSelected = connection?.gscAccountId
             ? connection.gscAccountId === grant.accountId &&
@@ -92,6 +99,7 @@ export const listGscSites = createServerFn({ method: "POST" })
           return {
             siteUrl: site.siteUrl,
             permissionLevel: site.permissionLevel,
+            platformProperty: site.platformProperty ?? null,
             selectable: site.permissionLevel !== "siteUnverifiedUser",
             isSelected,
           };
@@ -112,17 +120,25 @@ export const setGscSite = createServerFn({ method: "POST" })
       siteUrl: data.siteUrl,
       userId: context.userId,
     });
+    await markOnboardingMilestone(context, "gscConnected");
+    await captureMetaSetupStep(
+      MetaSetupEvent.SearchConsoleConnected,
+      context.organizationId,
+      getRequest(),
+    );
     waitUntil(
       captureServerEvent({
         distinctId: context.userId,
         event: "gsc:property_select",
         organizationId: context.organizationId,
-        properties: { project_id: context.projectId, site_url: data.siteUrl },
+        properties: { project_id: context.projectId },
       }),
     );
     return {
       connected: true as const,
       siteUrl: connection.siteUrl,
+      platform: connection.platform ?? null,
+      platformHandle: connection.platformHandle ?? null,
       connectedByEmail: connection.connectedAccountEmail,
       connectedAt: connection.createdAt,
     };
@@ -145,14 +161,20 @@ export const disconnectGsc = createServerFn({ method: "POST" })
     return { connected: false as const };
   });
 
+// Behind the gateway the connect page is the gateway's: one Google
+// connection per member serves Search Console and Analytics alike, and the
+// gateway sends the person back to `callbackURL` afterwards.
 export const startGscLink = createServerFn({ method: "POST" })
   .middleware(requireAuthenticatedContext)
   .validator(startLinkSchema)
   .handler(async ({ data, context }) => ({
-    url: await createGoogleAuthorizationUrl({
-      integration: GSC_INTEGRATION,
-      userId: context.userId,
-      callbackURL: data.callbackURL,
-      publicOrigin: getPublicOrigin(getRequest()),
-    }),
+    url:
+      (await getGoogleAccessMode()) === "gateway"
+        ? await getGatewayGoogleConnectUrl(data.callbackURL)
+        : await createGoogleAuthorizationUrl({
+            integration: GSC_INTEGRATION,
+            userId: context.userId,
+            callbackURL: data.callbackURL,
+            publicOrigin: getPublicOrigin(getRequest()),
+          }),
   }));

@@ -1,23 +1,31 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type * as RenderingPolicy from "@/server/lib/audit/rendering-policy";
 
-const mocks = vi.hoisted(() => ({
-  workflowCreate:
-    vi.fn<(options: { params: { renderLocks?: unknown } }) => Promise<void>>(),
-  deleteAudit: vi.fn(),
-  renderingAllowed: vi.fn(),
-  lock: vi.fn(),
-  release: vi.fn(),
-}));
+const mocks = vi.hoisted(() => {
+  const workflowCreate =
+    vi.fn<(options: { params: { renderLocks?: unknown } }) => Promise<void>>();
+  return {
+    workflowCreate,
+    usage: vi.fn(),
+    milestone: vi.fn(),
+    deleteAudit: vi.fn(),
+    renderingAllowed: vi.fn(),
+    lock: vi.fn(),
+    release: vi.fn(),
+    env: {
+      SITE_AUDIT_WORKFLOW: {
+        create: workflowCreate,
+        get: vi.fn().mockRejectedValue(new Error("No instance")),
+      },
+    } as Record<string, unknown>,
+  };
+});
 
-vi.mock("cloudflare:workers", () => ({
-  env: {
-    SITE_AUDIT_WORKFLOW: {
-      create: mocks.workflowCreate,
-      get: vi.fn().mockRejectedValue(new Error("No instance")),
-    },
-  },
-}));
-vi.mock("@/server/lib/audit/rendering-policy", () => ({
+vi.mock("cloudflare:workers", () => ({ env: mocks.env }));
+// The check is mocked; the message it comes with is the real one, which
+// reads AUTH_MODE from the env above.
+vi.mock("@/server/lib/audit/rendering-policy", async (importOriginal) => ({
+  ...(await importOriginal<typeof RenderingPolicy>()),
   isAuditRenderingAllowed: mocks.renderingAllowed,
 }));
 vi.mock("@/server/lib/audit/rendering-billing", () => ({
@@ -26,7 +34,6 @@ vi.mock("@/server/lib/audit/rendering-billing", () => ({
 }));
 vi.mock("@/server/lib/audit/url-policy", () => ({
   normalizeAndValidateStartUrl: async (url: string) => url,
-  resolveStartUrlRedirects: async (url: string) => ({ url }),
 }));
 vi.mock("@/server/features/audit/services/CrawlerCredentialService", () => ({
   CrawlerCredentialService: {
@@ -37,11 +44,13 @@ vi.mock("@/server/features/audit/services/CrawlerCredentialService", () => ({
 vi.mock("@/server/features/audit/repositories/AuditRepository", () => ({
   AuditRepository: {
     createAudit: vi.fn(),
-    getAuditUsageForOrganization: vi
-      .fn()
-      .mockResolvedValue({ runningCount: 1, capacityUnits: 0 }),
+    getAuditUsageForOrganization: mocks.usage,
+    countRunningAudits: vi.fn().mockResolvedValue(1),
     deleteAuditForProject: mocks.deleteAudit,
   },
+}));
+vi.mock("@/server/email/onboarding-drip", () => ({
+  markOnboardingMilestone: mocks.milestone,
 }));
 vi.mock("@/server/billing/subscription", () => ({}));
 vi.mock("@/server/features/audit/AuditScratchpad", () => ({}));
@@ -75,6 +84,12 @@ describe("rendered audit start", () => {
   beforeEach(() => {
     mocks.renderingAllowed.mockResolvedValue(true);
     mocks.lock.mockResolvedValue(locks);
+    mocks.usage.mockResolvedValue({
+      runningCount: 1,
+      capacityUnits: 0,
+      scheduledCount: 1,
+      projectRunningCount: 1,
+    });
   });
 
   it("rejects rendering where the deployment cannot provide it, saying why", async () => {
@@ -88,6 +103,23 @@ describe("rendered audit start", () => {
     expect(mocks.lock).not.toHaveBeenCalled();
   });
 
+  it("behind an Every App gateway, says the key is the gateway's and how an admin sets it", async () => {
+    mocks.renderingAllowed.mockResolvedValue(false);
+    mocks.env.AUTH_MODE = "everyapp";
+    try {
+      const error = await AuditService.startAudit(renderedAudit).catch(
+        (reason: unknown) => reason,
+      );
+      expect(error).toMatchObject({ code: "AUDIT_RENDERING_UNAVAILABLE" });
+      expect(String(error)).toContain(
+        "JavaScript rendering isn't set up on your Every App gateway yet. An owner or admin sets it with pnpm everyapp secret set CONTEXT_API_KEY.",
+      );
+      expect(mocks.lock).not.toHaveBeenCalled();
+    } finally {
+      delete mocks.env.AUTH_MODE;
+    }
+  });
+
   it("holds the audit's worst case and hands the locks to the workflow", async () => {
     await AuditService.startAudit(renderedAudit);
     expect(mocks.lock).toHaveBeenCalledWith(
@@ -98,16 +130,6 @@ describe("rendered audit start", () => {
     );
   });
 
-  it("refuses more than 1,000 rendered pages on a paid plan before holding credits", async () => {
-    const error = await AuditService.startAudit({
-      ...renderedAudit,
-      maxPages: 1_001,
-    }).catch((reason: unknown) => reason);
-    expect(error).toMatchObject({ code: "AUDIT_PAGE_LIMIT_EXCEEDED" });
-    expect(String(error)).toContain("limited to 1,000 pages");
-    expect(mocks.lock).not.toHaveBeenCalled();
-  });
-
   it("does not start an audit the organization cannot cover", async () => {
     mocks.lock.mockRejectedValue(new AppError("INSUFFICIENT_CREDITS"));
     await expect(AuditService.startAudit(renderedAudit)).rejects.toMatchObject({
@@ -115,6 +137,33 @@ describe("rendered audit start", () => {
     });
     expect(mocks.workflowCreate).not.toHaveBeenCalled();
     expect(mocks.deleteAudit).toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      scheduledFor: "2026-02-01T00:00:00.000Z",
+      usage: { projectRunningCount: 2 },
+    },
+    { scheduledFor: undefined, usage: { scheduledAuditId: "scheduled" } },
+  ])(
+    "rolls back overlapping starts before reserving credits ($scheduledFor)",
+    async ({ scheduledFor, usage }) => {
+      mocks.usage.mockResolvedValue(usage);
+      await expect(
+        AuditService.startAudit({ ...renderedAudit, scheduledFor }),
+      ).rejects.toMatchObject({ code: "AUDIT_ALREADY_RUNNING" });
+      expect(mocks.deleteAudit).toHaveBeenCalled();
+      expect(mocks.lock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not count a scheduled crawl as a user's first audit", async () => {
+    await AuditService.startAudit({
+      ...renderedAudit,
+      scheduledFor: "2026-02-01T00:00:00.000Z",
+    });
+    expect(mocks.workflowCreate).toHaveBeenCalledOnce();
+    expect(mocks.milestone).not.toHaveBeenCalled();
   });
 
   it("returns the hold when the workflow cannot start", async () => {

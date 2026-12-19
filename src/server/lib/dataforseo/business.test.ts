@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/server/lib/runtime-env", () => ({
+  // AUTH_MODE unset: the deployment holds the DataForSEO key.
+  getOptionalEnvValue: vi.fn(async () => undefined),
   getRequiredEnvValue: vi.fn(async () => "test-api-key"),
 }));
 
@@ -141,25 +143,6 @@ describe("Google business_data fetchers", () => {
       });
     },
   );
-
-  it("never replays a task_post on a 5xx (a retry could double-charge)", async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(new Response("upstream error", { status: 500 }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(
-      postGoogleReviewsTask({
-        cid: "123",
-        locationCode: 2840,
-        languageCode: "en",
-        depth: 20,
-        sortBy: "newest",
-        includeOtherSources: false,
-      }),
-    ).rejects.toMatchObject({ code: "UPSTREAM_UNAVAILABLE" });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
 
   it("reports a queued task as pending instead of failing", async () => {
     stubDataforseo({

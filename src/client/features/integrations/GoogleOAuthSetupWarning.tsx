@@ -1,11 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle } from "lucide-react";
+import { WarningIcon, InfoIcon } from "@phosphor-icons/react";
 import { SafeExternalLink } from "@/client/components/SafeExternalLink";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-} from "@/client/components/ui/alert";
+import { isEveryAppClientAuthMode } from "@/lib/auth-mode";
+
+const EVERY_APP_GOOGLE_SETUP_URL =
+  "https://everyapp.com/docs/providers/google#connect-accounts";
 
 export function GoogleOAuthSetupWarning({
   integrationName,
@@ -14,29 +13,59 @@ export function GoogleOAuthSetupWarning({
   integrationName: string;
   docsUrl: string;
 }) {
+  if (isEveryAppClientAuthMode()) {
+    // Google connects through the gateway, which holds the Google client;
+    // OpenSEO holds none here (server/features/google/googleAccess.ts).
+    return (
+      <div className="o-ws-note">
+        <InfoIcon aria-hidden />
+        <div className="o-ws-note-text">
+          <p>
+            <b>Add Google to Every App first.</b> An owner or admin does this
+            once: create a Google OAuth client with the redirect URI{" "}
+            <code>
+              https://&lt;your gateway&gt;/connect/google-workspace/callback
+            </code>
+            , then paste its client ID and secret in Every App under Manage
+            workspace → Providers, or run{" "}
+            <code>
+              pnpm everyapp secret set GOOGLE_WORKSPACE_CLIENT_ID
+              GOOGLE_WORKSPACE_CLIENT_SECRET
+            </code>
+            . Then connect {integrationName} here.
+          </p>
+          <p>
+            <SafeExternalLink
+              url={EVERY_APP_GOOGLE_SETUP_URL}
+              label="How to add a provider"
+              className="o-ws-ext"
+            />
+          </p>
+        </div>
+      </div>
+    );
+  }
   return (
-    <Alert variant="warning">
-      <AlertTriangle className="size-4" />
-      <AlertTitle>Google OAuth client not configured</AlertTitle>
-      <AlertDescription>
+    <div className="o-ws-note o-ws-note-warn">
+      <WarningIcon aria-hidden />
+      <div className="o-ws-note-text">
         <p>
-          Add your Google client ID and secret to this OpenSEO deployment before
-          connecting {integrationName}.
+          <b>Google OAuth client not configured.</b> Add your Google client ID
+          and secret to this OpenSEO deployment before connecting{" "}
+          {integrationName}.
         </p>
-        <div className="flex flex-wrap gap-x-4 gap-y-1">
-          <Link
-            to="/settings/integrations"
-            className="font-medium underline underline-offset-2"
-          >
+        <p>
+          <Link to="/settings/integrations" className="o-ws-link">
             Add credentials in Settings
-          </Link>
+          </Link>{" "}
+          ·{" "}
           <SafeExternalLink
             url={docsUrl}
             label="Open setup guide"
-            className="inline-flex items-center gap-1 font-medium underline underline-offset-2"
+            className="o-ws-ext"
           />
-        </div>
-      </AlertDescription>
-    </Alert>
+        </p>
+      </div>
+    </div>
   );
 }

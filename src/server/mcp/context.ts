@@ -1,49 +1,55 @@
-import {
-  CLIENT_INFO_META_KEY,
-  type ServerContext,
-} from "@modelcontextprotocol/server";
+import type { ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { BillingCustomerContext } from "@/server/billing/subscription";
 import { resolveClientLabel } from "@/server/mcp/client-label";
+import { isGuestEmail } from "@/shared/guest-account";
 import { buildDashboardUrl } from "@/server/mcp/urls";
 
 export type ToolAuthContext = {
   userId: string;
   userEmail: string;
+  // The one organization every tool call is bound to. Hosted credentials
+  // (OAuth grants, API keys) are pinned at creation to the org that was active
+  // then and re-checked against a live membership on every request. Self-host
+  // uses a single organization.
   organizationId: string;
   // Org role for permission gates (owner/admin/member, comma-joined when
   // multiple). Hosted: stamped per request from the member row in
   // transport.ts. Self-host/delegated: one implicit user per org → "owner".
   role: string;
-  // How tool calls bind to an organization. "pinned": the request's
-  // organizationId is the authorization boundary — self-host and SAM, which
-  // have no member rows or are already bound to one project. "user": every
-  // hosted credential (OAuth tokens, API keys; stamped by the hosted
-  // transport) — project-scoped tools derive the org from the project row and
-  // authorize via the caller's membership in THAT org, so one credential works
-  // across every organization the user belongs to; organizationId is only the
-  // fallback context for the few tools with no project argument.
-  orgScope: "pinned" | "user";
   scopes: string[];
+  // OAuth client id, the literal "api_key", or null for first-party callers
+  // (self-host transports, embeds). See isHostedMcpClient.
   clientId: string | null;
   baseUrl: string;
   // Which client made the call ("Claude Code", "Codex", "API key", …), for
   // display only — a self-reported hint, never an identity. Reports stamp it
   // into `created_by`; nothing authorizes, filters or bills on it. Always set
-  // on the MCP path; absent on hand-built contexts (SAM), which name
-  // themselves at the tool instead.
+  // on the MCP path.
   clientLabel?: string;
 };
 
 export type ToolContext = {
   auth: ToolAuthContext;
-  // The in-app agent's turn id, so a tool call's telemetry can be joined to
-  // the `sam:turn` event of the turn that made it. Absent for MCP transports.
-  turnId?: string;
 };
 
 export const MCP_AUTH_CONTEXT_PROP = "openSeoAuth";
 export const MCP_ROUTE = "/mcp";
+
+// Inspect historical props before Zod strips fields that tools no longer use.
+const legacyGrant = z.object({
+  [MCP_AUTH_CONTEXT_PROP]: z.object({
+    guestClaimToken: z.unknown().optional(),
+    userEmail: z.string().optional(),
+  }),
+});
+
+export function isRetiredGrant(props: unknown) {
+  const context = legacyGrant.safeParse(props).data?.[MCP_AUTH_CONTEXT_PROP];
+  return (
+    context?.guestClaimToken !== undefined || isGuestEmail(context?.userEmail)
+  );
+}
 
 const applicationAuthContextSchema = z.object({
   userId: z.string().min(1),
@@ -53,9 +59,6 @@ const applicationAuthContextSchema = z.object({
   // transport, never baked into tokens) and from delegated modes (implicit
   // owner).
   role: z.string().min(1).optional(),
-  // Stamped per request by the hosted transport, never baked into tokens;
-  // absent (self-host, SAM) means "pinned".
-  orgScope: z.enum(["pinned", "user"]).optional(),
   baseUrl: z.string().url(),
   // Compatibility fallback until workers-oauth-provider supplies the verified
   // context marker consumed by Agents SDK 0.20.x (the
@@ -103,6 +106,11 @@ export function createWorkersOAuthMcpProps(
 // `mcpReq.envelope` before any handler runs — so the envelope is the only place
 // to look. It is client-supplied and typed as an open envelope, so parse it
 // rather than reaching into it.
+//
+// The SDK's CLIENT_INFO_META_KEY, spelled out: a value import from
+// @modelcontextprotocol/server would evaluate the whole SDK, protocol schemas
+// included, at worker startup, and this module is on the eager path.
+const CLIENT_INFO_META_KEY = "io.modelcontextprotocol/clientInfo";
 const clientInfoMetaSchema = z.object({
   [CLIENT_INFO_META_KEY]: z.object({ title: z.string().optional() }).optional(),
 });
@@ -116,6 +124,13 @@ type ToolCallContext = Pick<ServerContext, "http"> &
 function readClientTitle(context: ToolCallContext): string | undefined {
   const parsed = clientInfoMetaSchema.safeParse(context.mcpReq?.envelope);
   return parsed.success ? parsed.data[CLIENT_INFO_META_KEY]?.title : undefined;
+}
+
+// Hosted credentials always carry a client identity: an OAuth client id or
+// "api_key". First-party callers (self-host transports, embeds) have none. Gates
+// hosted-only side effects such as finishing the onboarding wizard.
+export function isHostedMcpClient(auth: Pick<ToolAuthContext, "clientId">) {
+  return auth.clientId !== null;
 }
 
 export function createMcpToolContext(
@@ -133,23 +148,19 @@ export function createMcpToolContext(
   const authInfo = context.http?.authInfo;
   const clientId = authInfo?.clientId ?? applicationAuth.clientId ?? null;
   const scopes = authInfo?.scopes ?? applicationAuth.scopes ?? [];
-  const orgScope = applicationAuth.orgScope ?? "pinned";
-  // Delegated/self-hosted modes have no member rows and a single implicit owner
-  // per org; "pinned" without a role means owner. Hosted ("user" scope)
-  // stamps the role from the member row per request in transport.ts.
-  const role =
-    applicationAuth.role ?? (orgScope === "pinned" ? "owner" : undefined);
-  if (!role) {
-    throw new Error(
-      "MCP auth context is missing a role for a user-scoped credential",
-    );
+  // Hosted credentials get their role stamped per request by transport.ts
+  // from the member row; one arriving without it bypassed that check, so fail
+  // closed. Delegated/self-hosted modes have no member rows and a single
+  // implicit owner per org.
+  if (isHostedMcpClient({ clientId }) && !applicationAuth.role) {
+    throw new Error("MCP auth context is missing a role for a hosted client");
   }
+  const role = applicationAuth.role ?? "owner";
 
   return {
     auth: {
       ...applicationAuth,
       role,
-      orgScope,
       clientId,
       scopes,
       clientLabel: resolveClientLabel({
@@ -184,4 +195,22 @@ export function buildProjectMeta(
     projectId,
     url: path ? buildDashboardUrl(context.baseUrl, path, params) : undefined,
   };
+}
+
+/**
+ * Ends a tool's text with a link to its result in the app, for a result the
+ * project keeps (saved keywords, an audit, a tracker's checks), so the user can
+ * open it there. Only hosted MCP clients get this link.
+ * utm_content tells these visits apart from the agent's other links in.
+ */
+export function withSavedResultLink(
+  text: string,
+  context: { auth: Pick<ToolAuthContext, "clientId">; baseUrl: string },
+  path: string,
+) {
+  if (!isHostedMcpClient(context.auth)) return text;
+  const url = buildDashboardUrl(context.baseUrl, path, {
+    utm_content: "saved_result",
+  });
+  return `${text}\n\nSaved to your OpenSEO project: ${url}`;
 }

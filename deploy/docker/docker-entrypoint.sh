@@ -7,7 +7,7 @@
 # rebuilds.
 set -e
 
-echo 'OpenSEO sends an anonymous usage heartbeat (counts only). Disable: OPENSEO_TELEMETRY_DISABLED=1. Details: docs/SELF_HOSTING_DOCKER.md#telemetry'
+echo 'OpenSEO sends an anonymous usage heartbeat (counts only). Disable: OPENSEO_TELEMETRY_DISABLED=1. Details: docs/SELF_HOSTING_DOCKER_LEGACY.md#telemetry'
 
 # The preflight validates env BEFORE the slow steps, so misconfiguration fails
 # in seconds with the exact fix instead of after a multi-minute build.
@@ -15,10 +15,7 @@ pnpm exec tsx scripts/selfhost-preflight.ts
 
 pnpm run db:migrate:local
 
-# POSTHOG_SOURCEMAPS (CI sourcemap uploads) moves vite's outDir; keep the
-# fingerprint marker beside the output it describes.
-if [ "${POSTHOG_SOURCEMAPS:-}" = "true" ]; then OUT_DIR=dist-sourcemaps; else OUT_DIR=dist; fi
-FP_FILE="$OUT_DIR/.openseo-build-env"
+FP_FILE="dist/.openseo-build-env"
 
 # Everything that changes build output (see scripts/build-env-fingerprint.sh,
 # shared with Dockerfile.railway, which pre-builds at image build time).
@@ -30,9 +27,10 @@ if [ -f "$FP_FILE" ] && [ "$(cat "$FP_FILE")" = "$FINGERPRINT" ]; then
   # vite build also writes .wrangler/deploy/config.json, which preview needs.
   # Dockerfile.railway builds at image build time and keeps a copy beside the
   # output, because a volume mounted at .wrangler hides the image's copy.
-  if [ ! -f .wrangler/deploy/config.json ] && [ -f "$OUT_DIR/.openseo-wrangler-deploy-config.json" ]; then
+  # Always copy: the volume may still hold the file of an older release.
+  if [ -f dist/.openseo-wrangler-deploy-config.json ]; then
     mkdir -p .wrangler/deploy
-    cp "$OUT_DIR/.openseo-wrangler-deploy-config.json" .wrangler/deploy/config.json
+    cp dist/.openseo-wrangler-deploy-config.json .wrangler/deploy/config.json
   fi
 else
   echo "Building client + server (first start, changed build env, or new image)..."

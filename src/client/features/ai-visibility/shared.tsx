@@ -1,52 +1,62 @@
-import { useEffect } from "react";
-import { Link } from "@tanstack/react-router";
+import { useEffect, useRef } from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
-import { QueryError } from "@/client/components/QueryState";
-import { Spinner } from "@/client/components/Spinner";
-import { Badge } from "@/client/components/ui/badge";
-import { Button } from "@/client/components/ui/button";
-import { Progress } from "@/client/components/ui/progress";
+import { WarningIcon, ArrowClockwiseIcon } from "@phosphor-icons/react";
+import {
+  Spinner as OpticSpinner,
+  SkeletonRows,
+} from "@/client/components/optic";
+import { GetCreditsButton } from "@/client/features/billing/InsufficientCreditsError";
+import {
+  getErrorCode,
+  getStandardErrorMessage,
+} from "@/client/lib/error-messages";
 import {
   getAiResearchSetup,
   getAiVisibilityRun,
   getAiVisibilityTracker,
+  getAiVisibilityTrend,
   getAiVisibilityResults,
   listAiResearchKeywords,
 } from "@/serverFunctions/ai-visibility";
-import type { AiRun } from "@/shared/ai-visibility";
+import type { AiRun, AiTrackerState } from "@/shared/ai-visibility";
 
 export const aiVisibilityKey = (projectId: string) => [
   "aiVisibility",
   projectId,
 ];
 
-/** Read the full bounded result set for prompt inventory and history. */
-async function fetchAllAiVisibilityResults(
-  input: Omit<
-    Parameters<typeof getAiVisibilityResults>[0]["data"],
-    "cursor" | "limit" | "branded"
-  >,
-) {
-  const first = await getAiVisibilityResults({
-    data: { ...input, branded: "all", limit: 50 },
-  });
-  const rows = [...first.rows];
-  for (let cursor = first.nextCursor; cursor; ) {
-    const page = await getAiVisibilityResults({
-      data: { ...input, branded: "all", limit: 50, cursor },
-    });
-    rows.push(...page.rows);
-    cursor = page.nextCursor;
-  }
-  return { ...first, rows };
-}
+export const isRunPending = (run: AiRun | null | undefined) =>
+  run?.status === "running" || run?.status === "queued";
 
 export const aiTrackerQueryOptions = (projectId: string) =>
   queryOptions({
     queryKey: [...aiVisibilityKey(projectId), "tracker"],
-    queryFn: () => getAiVisibilityTracker({ data: { projectId } }),
-    staleTime: 0,
+    queryFn: async ({ client, queryKey }) => {
+      const before = client.getQueryData<AiTrackerState>(queryKey);
+      const state = await getAiVisibilityTracker({ data: { projectId } });
+      // Answers, trend and sources read while a run was collecting are
+      // incomplete, wherever they were read (a hover preload, another tab), so
+      // the read that first sees the run finish refreshes them.
+      const finished = state.recentRuns.some(
+        (run) =>
+          !isRunPending(run) &&
+          before?.recentRuns.some(
+            (prior) => prior.id === run.id && isRunPending(prior),
+          ),
+      );
+      if (finished) {
+        void client.invalidateQueries({
+          queryKey: [...aiVisibilityKey(projectId), "results"],
+        });
+        void client.invalidateQueries({
+          queryKey: [...aiVisibilityKey(projectId), "sources"],
+        });
+      }
+      return state;
+    },
+    // Fresh enough that a page mounting right after its loader read it, or
+    // after a hover preload, does not read it again.
+    staleTime: 10_000,
   });
 
 export const aiResearchSetupQueryOptions = (projectId: string) =>
@@ -63,6 +73,17 @@ export const aiResearchKeywordsQueryOptions = (projectId: string) =>
     queryFn: () => listAiResearchKeywords({ data: { projectId } }),
   });
 
+type AiTrendDays = 7 | 28 | 90;
+
+/** Long enough to show a trend on a weekly schedule. */
+export const DEFAULT_AI_TREND_DAYS: AiTrendDays = 28;
+
+export const aiTrendQueryOptions = (projectId: string, days: AiTrendDays) =>
+  queryOptions({
+    queryKey: [...aiVisibilityKey(projectId), "results", "trend", days],
+    queryFn: () => getAiVisibilityTrend({ data: { projectId, days } }),
+  });
+
 /** Every answer in a run, so each prompt can show its per-engine result. */
 export const aiRunResultsQueryOptions = (
   projectId: string,
@@ -71,7 +92,9 @@ export const aiRunResultsQueryOptions = (
   queryOptions({
     queryKey: [...aiVisibilityKey(projectId), "results", "all", runId],
     queryFn: async () => {
-      const result = await fetchAllAiVisibilityResults({ projectId, runId });
+      const result = await getAiVisibilityResults({
+        data: { projectId, runId, branded: "all" },
+      });
       return result.rows;
     },
     enabled: Boolean(runId),
@@ -83,13 +106,11 @@ export const aiPromptHistoryQueryOptions = (
 ) =>
   queryOptions({
     queryKey: [...aiVisibilityKey(projectId), "results", "history", promptId],
-    // Read all pages of the latest 50 runs so engine ordering cannot hide
+    // Read every answer of the latest 50 runs so engine ordering cannot hide
     // a newer execution from the selector.
     queryFn: () =>
-      fetchAllAiVisibilityResults({
-        projectId,
-        promptId,
-        includeHistory: true,
+      getAiVisibilityResults({
+        data: { projectId, promptId, includeHistory: true, branded: "all" },
       }),
   });
 
@@ -105,78 +126,179 @@ export function useAiRunProgress(projectId: string, initialRun: AiRun | null) {
     queryFn: () => getAiVisibilityRun({ data: { projectId, runId: runId! } }),
     enabled: Boolean(runId),
     initialData: initialRun ?? undefined,
-    staleTime: 0,
+    // A finished run never changes, so only an unfinished one is read again.
+    staleTime: (current) => (isRunPending(current.state.data) ? 0 : Infinity),
     refetchInterval: (current) => {
       const run = current.state.data;
-      return run && (run.status === "running" || run.status === "queued")
+      return run && isRunPending(run)
         ? Math.max(4, run.pollAfterSeconds) * 1000
         : false;
     },
   });
   const run = query.data ?? initialRun;
+  const previous = useRef(run);
+  // Refresh what an unfinished run writes as its answers arrive. Once it
+  // finishes, re-read the tracker, which sees the finish and refreshes the
+  // answers itself. Polls that bring nothing new keep the same run object, and
+  // a run that was already finished when the page opened changes nothing, so
+  // neither reads anything again.
   useEffect(() => {
-    if (!run) return;
+    const before = previous.current;
+    previous.current = run;
+    if (run === before || run?.id !== before?.id || !isRunPending(before))
+      return;
+    if (!isRunPending(run)) {
+      void queryClient.invalidateQueries({
+        queryKey: [...aiVisibilityKey(projectId), "tracker"],
+      });
+      return;
+    }
     void queryClient.invalidateQueries({
       queryKey: [...aiVisibilityKey(projectId), "results"],
     });
     void queryClient.invalidateQueries({
       queryKey: [...aiVisibilityKey(projectId), "sources"],
     });
-    if (run.status !== "running" && run.status !== "queued") {
-      void queryClient.invalidateQueries({
-        queryKey: [...aiVisibilityKey(projectId), "tracker"],
-      });
-    }
   }, [projectId, queryClient, run]);
   return { run, error: query.error };
 }
 
+/**
+ * A failed load or save, as a strip with a retry. Out of credits, a retry
+ * can't succeed, so it offers credits instead.
+ */
 export function AiQueryError({
   error,
   retry,
+  retrying = false,
 }: {
   error: unknown;
   retry?: () => void;
+  retrying?: boolean;
 }) {
+  const outOfCredits = getErrorCode(error) === "INSUFFICIENT_CREDITS";
   return (
-    <QueryError
-      error={error}
-      fallback="Could not load AI visibility. Please try again."
-      onRetry={retry}
-    />
-  );
-}
-
-export function AiLoading() {
-  return (
-    <div className="flex justify-center py-12">
-      <Spinner size="sm" label="Loading AI visibility…" />
+    <div className="o-error-strip av-error" role="alert">
+      <WarningIcon aria-hidden />
+      <span>
+        {outOfCredits
+          ? "You're out of credits."
+          : getStandardErrorMessage(
+              error,
+              "Could not load AI visibility. Please try again.",
+            )}
+      </span>
+      {outOfCredits ? (
+        <GetCreditsButton />
+      ) : retry ? (
+        <button
+          type="button"
+          className="o-btn o-btn-secondary o-sm"
+          disabled={retrying}
+          onClick={retry}
+        >
+          {retrying ? (
+            <OpticSpinner size="xs" />
+          ) : (
+            <ArrowClockwiseIcon aria-hidden />
+          )}
+          Try again
+        </button>
+      ) : null}
     </div>
   );
 }
 
-export function AiMatchBadge({
-  value,
-  positive = "Mentioned",
+/** A page or panel that couldn't load at all: icon, title, reason, retry. */
+export function AiLoadFailed({
+  title,
+  error,
+  retry,
+  retrying = false,
 }: {
-  value: boolean;
-  positive?: "Mentioned" | "Cited";
+  title: string;
+  error: unknown;
+  retry: () => void;
+  retrying?: boolean;
 }) {
+  if (getErrorCode(error) === "INSUFFICIENT_CREDITS")
+    return (
+      <div className="o-msg" role="alert">
+        <span className="o-ic o-warn">
+          <WarningIcon aria-hidden />
+        </span>
+        <h3>You're out of credits</h3>
+        <div className="o-actions">
+          <GetCreditsButton />
+        </div>
+      </div>
+    );
   return (
-    <Badge variant={value ? "success" : "secondary"}>
-      {value ? positive : positive === "Cited" ? "Not cited" : "Not mentioned"}
-    </Badge>
+    <div className="o-msg" role="alert">
+      <span className="o-ic o-bad">
+        <WarningIcon aria-hidden />
+      </span>
+      <h3>{title}</h3>
+      <p>
+        {getStandardErrorMessage(
+          error,
+          "Could not load AI visibility. Please try again.",
+        )}
+      </p>
+      <div className="o-actions">
+        <button
+          type="button"
+          className="o-btn o-btn-secondary o-sm"
+          disabled={retrying}
+          onClick={retry}
+        >
+          {retrying ? (
+            <OpticSpinner size="xs" />
+          ) : (
+            <ArrowClockwiseIcon aria-hidden />
+          )}
+          Try again
+        </button>
+      </div>
+    </div>
   );
 }
 
-export function aiDate(value: string | null) {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Unavailable" : date.toLocaleString();
+export function AiLoading({ label = "Loading" }: { label?: string }) {
+  return <SkeletonRows label={label} rows={3} />;
 }
 
-export function aiRate(count: number, eligible: number) {
-  return eligible ? `${Math.round((count / eligible) * 100)}%` : "—";
+const dateTime = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+const dateTimeYear = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+const day = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+});
+
+/** "Nov 29, 9:22 AM", with the year when it isn't this year. */
+export function aiDate(value: string | null) {
+  if (!value) return "–";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Unavailable";
+  return date.getFullYear() === new Date().getFullYear()
+    ? dateTime.format(date)
+    : dateTimeYear.format(date);
+}
+
+/** "Nov 29" */
+export function aiDay(value: string | number) {
+  return day.format(new Date(value));
 }
 
 export function aiMoney(value: number) {
@@ -186,59 +308,4 @@ export function aiMoney(value: number) {
     minimumFractionDigits: 2,
     maximumFractionDigits: value > 0 && value < 1 ? 4 : 2,
   }).format(value);
-}
-
-export function AiRunStatus({ run }: { run: AiRun }) {
-  const pending = run.status === "running" || run.status === "queued";
-  return (
-    <div
-      className="space-y-2 rounded-lg border bg-card px-4 py-3 border-border"
-      aria-live="polite"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        <span className="flex items-center gap-2 font-medium">
-          {pending && <Loader2 className="size-4 animate-spin" />}
-          {run.trigger === "manual"
-            ? "One-off run"
-            : run.trigger === "baseline"
-              ? "First scheduled run"
-              : "Scheduled run"}
-          <Badge variant="secondary">{run.status}</Badge>
-        </span>
-        <span className="text-xs text-muted-foreground">
-          {aiDate(run.createdAt)}
-        </span>
-      </div>
-      <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
-        <span>
-          {run.completed} of {run.expected} answers collected
-        </span>
-        {run.pending > 0 && <span>{run.pending} pending</span>}
-        {run.failed > 0 && (
-          <span className="text-destructive">{run.failed} failed</span>
-        )}
-      </div>
-      {pending && (
-        <Progress value={run.completed + run.failed} max={run.expected || 1} />
-      )}
-    </div>
-  );
-}
-
-/** The paid-plan gate's way out on AI pages: tracking needs only credits. */
-export function PromptTrackingWithoutUpgradeButton({
-  projectId,
-}: {
-  projectId: string;
-}) {
-  return (
-    <Button
-      size="lg"
-      variant="outline"
-      nativeButton={false}
-      render={<Link to="/p/$projectId/ai-visibility" params={{ projectId }} />}
-    >
-      Use Prompt Tracking without upgrading
-    </Button>
-  );
 }

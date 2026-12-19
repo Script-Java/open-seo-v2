@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { Badge } from "@/client/components/ui/badge";
 import { Button } from "@/client/components/ui/button";
-import { CopyButton } from "@/client/components/CopyButton";
+import { CopyButton } from "@/client/components/optic/CopyButton";
 import { GoogleConnectionTest } from "@/client/features/settings/integrations/GoogleConnectionTest";
 import {
   FieldStatus,
@@ -130,7 +130,7 @@ export function GoogleSection({
                 value={uri}
                 label="Copy redirect URI"
                 successMessage="Redirect URI copied"
-                size="icon-xs"
+                iconOnly
               />
             </div>
           ))}

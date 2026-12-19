@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { CheckCircle2, ShieldAlert } from "lucide-react";
+import { CheckCircleIcon, ShieldWarningIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/client/components/ui/alert";
@@ -151,7 +151,7 @@ export function DataForSeoSection({
       {verifyMutation.data ? (
         verifyMutation.data.ok ? (
           <Alert variant="success">
-            <CheckCircle2 className="size-4" />
+            <CheckCircleIcon className="size-4" />
             <AlertDescription>
               Connected
               {verifyMutation.data.login
@@ -164,7 +164,7 @@ export function DataForSeoSection({
           </Alert>
         ) : (
           <Alert variant="warning">
-            <ShieldAlert className="size-4" />
+            <ShieldWarningIcon className="size-4" />
             <AlertDescription>{verifyMutation.data.message}</AlertDescription>
           </Alert>
         )

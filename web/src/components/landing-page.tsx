@@ -12,22 +12,29 @@ import {
   useRef,
   useState,
 } from "react";
+import { AddToAgentLinks } from "@/components/add-to-agent-links";
 import { NewsletterSignup } from "@/components/newsletter-signup";
 import { ProductHuntLaurel } from "@/components/product-hunt-laurel";
 import { SiteFooter } from "@/components/site-footer";
+import {
+  hasTrustpilotReviews,
+  TrustpilotRating,
+  TrustpilotReviews,
+} from "@/components/trustpilot";
 import { featurePages } from "@/lib/feature-pages";
 import { getAgentSetupPrompt } from "../../../src/client/features/ai-mcp/agentSetupPrompt";
 import "./landing-page.css";
 
-const SIGNUP_URL = "https://app.openseo.so/sign-up";
-const PRODUCT_HUNT_URL =
+export const SIGNUP_URL = "https://app.openseo.so/sign-up";
+export const PRODUCT_HUNT_URL =
   "https://www.producthunt.com/products/openseo?launch=openseo";
 const GITHUB_URL = "https://github.com/every-app/open-seo";
-const DISCORD_URL = "https://discord.gg/c9uGs3cFXr";
 
-type Testimonial = {
+export type Testimonial = {
   quote: string;
   name: string;
+  /** Company or role, shown after the name. */
+  role?: string;
   initial: string;
   handle: string;
   href: string;
@@ -35,7 +42,7 @@ type Testimonial = {
   avatarSrc?: string;
 };
 
-const TESTIMONIALS: Testimonial[] = [
+export const TESTIMONIALS: Testimonial[] = [
   {
     quote:
       "All of the value, none of the bloat. OpenSEO is a no-brainer compared to the expensive alternatives!",
@@ -87,7 +94,7 @@ function strokeProps(size: number, className?: string) {
   };
 }
 
-function IconArrowRight({ size = 16, className }: IconProps) {
+export function IconArrowRight({ size = 16, className }: IconProps) {
   return (
     <svg {...strokeProps(size, className)}>
       <path d="M5 12h14" />
@@ -159,24 +166,9 @@ function IconLink({ size = 14, className }: IconProps) {
   );
 }
 
-function IconDiscord({ size = 18, className }: IconProps) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z" />
-    </svg>
-  );
-}
-
 // ─── Shared bits ─────────────────────────────────────────────────────
 
-function Container({
+export function Container({
   children,
   className = "",
 }: {
@@ -186,7 +178,7 @@ function Container({
   return <div className={`itc-container ${className}`}>{children}</div>;
 }
 
-function ArrowCta({
+export function ArrowCta({
   href = SIGNUP_URL,
   className = "itc-btn itc-btn-primary",
   children = "Start enjoying SEO",
@@ -212,44 +204,66 @@ function ArrowCta({
 
 function Hero() {
   return (
-    <section className="itc-hero">
-      <Container>
-        <a
-          href={PRODUCT_HUNT_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="itc-hero-ph-laurel"
-          aria-label="Number 1 Product of the Day on Product Hunt"
-        >
-          <ProductHuntLaurel />
-        </a>
-        <h1
-          className="itc-display-xl itc-hero-title"
-          style={{ maxWidth: 1180, margin: "0 auto" }}
-        >
-          SEO made simple.
-        </h1>
-        <p
-          className="itc-subhead itc-muted itc-hero-subtitle"
-          style={{ maxWidth: 640, margin: "24px auto 0" }}
-        >
-          Connect your favorite AI agent in 2 minutes. OpenSEO gives the data
-          and tools you need to grow your business&apos;s organic traffic.
-        </p>
-        <div className="itc-hero-ctas">
-          <div className="itc-hero-cta-group">
-            <ArrowCta size="lg" />
-            <p className="itc-hero-cta-note">No credit card required</p>
+    <>
+      <section className="itc-hero">
+        <Container>
+          <a
+            href={PRODUCT_HUNT_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="itc-hero-ph-laurel"
+            aria-label="Number 1 Product of the Day on Product Hunt"
+          >
+            <ProductHuntLaurel />
+          </a>
+          <h1
+            className="itc-display-xl itc-hero-title"
+            style={{ maxWidth: 600, margin: "0 auto" }}
+          >
+            <span style={{ display: "inline-block" }}>Grow your business</span>{" "}
+            with SEO
+          </h1>
+          <p
+            className="itc-subhead itc-muted itc-hero-subtitle"
+            style={{ maxWidth: 640, margin: "24px auto 0" }}
+          >
+            Connect your favorite AI agent in 2 minutes. OpenSEO gives the data,
+            tools and integrations you need to grow your business's organic
+            traffic.
+          </p>
+          <div className="itc-hero-ctas">
+            <div className="itc-hero-cta-group">
+              <ArrowCta size="lg" />
+              <p className="itc-hero-cta-note">No credit card required</p>
+            </div>
           </div>
-        </div>
-      </Container>
-    </section>
+          <TrustpilotRating className="itc-hero-rating" />
+        </Container>
+      </section>
+      <div className="itc-hero-followup">
+        <Container>
+          <figure className="itc-hero-demo">
+            <div className="itc-mockup">
+              <div className="itc-mockup-media">
+                <DemoVideo />
+              </div>
+            </div>
+          </figure>
+        </Container>
+      </div>
+    </>
   );
 }
 
 // ─── Testimonial (true-black inverse strip) ──────────────────────────
 
-function Testimonial() {
+export function Testimonials({
+  title = "Trusted by 8,000+ entrepreneurs",
+  items = TESTIMONIALS,
+}: {
+  title?: string;
+  items?: Testimonial[];
+}) {
   return (
     <section className="itc-inverse">
       <Container>
@@ -258,10 +272,10 @@ function Testimonial() {
             className="itc-display-md itc-testimonials-title"
             style={{ margin: "0 auto 32px" }}
           >
-            Trusted by 3,000+ entrepreneurs
+            {title}
           </h2>
           <div className="itc-quote-grid">
-            {TESTIMONIALS.map((t) => (
+            {items.map((t) => (
               <figure className="itc-quote-card" key={t.name}>
                 <div className="itc-quote-mark" aria-hidden="true">
                   &ldquo;
@@ -280,7 +294,12 @@ function Testimonial() {
                     )}
                   </span>
                   <span className="itc-quote-meta">
-                    <span className="itc-quote-name">{t.name}</span>
+                    <span className="itc-quote-name">
+                      {t.name}
+                      {t.role ? (
+                        <span className="itc-quote-role"> · {t.role}</span>
+                      ) : null}
+                    </span>
                     <a
                       href={t.href}
                       target="_blank"
@@ -301,6 +320,29 @@ function Testimonial() {
               </figure>
             ))}
           </div>
+        </div>
+      </Container>
+    </section>
+  );
+}
+
+// ─── Trustpilot reviews (same band as the testimonials) ──────────────
+
+function TrustpilotSection() {
+  return (
+    <section className="itc-inverse">
+      <Container>
+        <div className="itc-testimonials">
+          <h2
+            className="itc-display-md itc-testimonials-title"
+            style={{ margin: "0 auto" }}
+          >
+            Trusted by 8,000+ entrepreneurs
+          </h2>
+          <p className="itc-testimonials-rating">
+            <TrustpilotRating />
+          </p>
+          <TrustpilotReviews layout="carousel" />
         </div>
       </Container>
     </section>
@@ -360,7 +402,7 @@ function DemoVideo() {
         playsInline
         controls={playing}
         preload="metadata"
-        aria-label="OpenSEO product demo: keyword research, backlinks, site audit, and an agent report"
+        aria-label="OpenSEO product demo: keyword research, AI visibility, backlinks, site audit, and an agent report"
         onPlay={() => setPlaying(true)}
       >
         <source src="/demo.mp4" type="video/mp4" />
@@ -369,7 +411,18 @@ function DemoVideo() {
         <button
           type="button"
           className="itc-demo-play"
-          onClick={() => void videoRef.current?.play()}
+          onClick={() => {
+            const video = videoRef.current;
+            if (!video) return;
+            video.scrollIntoView({
+              block: "center",
+              behavior: window.matchMedia("(prefers-reduced-motion: reduce)")
+                .matches
+                ? "instant"
+                : "smooth",
+            });
+            void video.play();
+          }}
           aria-label="Play the OpenSEO demo video"
         >
           <span className="itc-demo-play-button" aria-hidden="true">
@@ -388,18 +441,12 @@ function ProductSection() {
     <section className="itc-section itc-section-demo">
       <Container>
         <div className="itc-narrow">
-          <h2 className="itc-display-lg">See OpenSEO in action</h2>
+          <h2 className="itc-display-lg">SEO data for the work ahead</h2>
           <p className="itc-subhead itc-muted" style={{ margin: "20px 0 0" }}>
             Keyword research, competitor analysis, backlinks, rank tracking,
             technical audits, and AI-search visibility, all on real DataForSEO
             data and connected to each other.
           </p>
-        </div>
-
-        <div className="itc-mockup" style={{ marginTop: 48 }}>
-          <div className="itc-mockup-media" style={{ aspectRatio: "1440/900" }}>
-            <DemoVideo />
-          </div>
         </div>
 
         <div className="itc-feature-list-grid">
@@ -466,7 +513,7 @@ const RECOMMENDED_SKILLS = [
   },
 ];
 
-function SkillsList() {
+export function SkillsList() {
   return (
     <ul className="itc-skill-list">
       {RECOMMENDED_SKILLS.map((skill) => (
@@ -481,7 +528,7 @@ function SkillsList() {
 
 const SETUP_PROMPT = getAgentSetupPrompt("https://app.openseo.so");
 
-function CopySetupPrompt() {
+export function CopySetupPrompt({ size = "md" }: { size?: "md" | "lg" }) {
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -501,8 +548,12 @@ function CopySetupPrompt() {
 
   return (
     <>
-      <button type="button" onClick={copy} className="itc-btn itc-btn-fin">
-        <IconCopy size={16} />
+      <button
+        type="button"
+        onClick={copy}
+        className={`itc-btn itc-btn-fin${size === "lg" ? " itc-btn-lg" : ""}`}
+      >
+        <IconCopy size={size === "lg" ? 18 : 16} />
         Copy setup prompt
       </button>
       <div className="itc-toast-region" role="status" aria-live="polite">
@@ -520,83 +571,95 @@ function McpSection() {
           <div>
             <h2 className="itc-display-lg">Get superpowers with the MCP</h2>
             <SkillsList />
-            <div className="itc-agent-icons">
-              {MCP_CLIENTS.map(({ name, Icon }) => (
-                <span key={name} className="itc-agent-icon" title={name}>
-                  <Icon aria-hidden="true" />
-                  <span
-                    style={{
-                      clip: "rect(0 0 0 0)",
-                      clipPath: "inset(50%)",
-                      height: 1,
-                      overflow: "hidden",
-                      position: "absolute",
-                      whiteSpace: "nowrap",
-                      width: 1,
-                    }}
-                  >
-                    {name}
-                  </span>
-                </span>
-              ))}
-            </div>
-            <div className="itc-mcp-ctas">
-              <CopySetupPrompt />
+            <AgentIcons />
+            <div className="itc-mcp-ctas itc-mcp-ctas-stack">
+              <div className="itc-mcp-actions">
+                <CopySetupPrompt />
+                <AddToAgentLinks className="itc-btn itc-btn-secondary" />
+              </div>
               <a href="/docs/agent-setup" className="itc-textlink">
                 Setup guide <IconArrowRight size={15} className="itc-arrow" />
               </a>
             </div>
           </div>
 
-          <div className="itc-terminal">
-            <div className="itc-terminal-bar">
-              <span style={{ display: "flex", gap: 6 }} aria-hidden="true">
-                <span className="itc-terminal-dot" />
-                <span className="itc-terminal-dot" />
-                <span className="itc-terminal-dot" />
-              </span>
-              <span className="itc-terminal-label">claude · openseo mcp</span>
-            </div>
-            <pre>
-              <code>
-                <span className="t-orange">›</span> find and cluster keywords
-                for <span className="t-bright">openseo.so</span>
-                {"\n\n"}
-                <span className="t-dim">
-                  ⏺ openseo.keyword_research(seed: &quot;open source seo&quot;)
-                </span>
-                {"\n"}
-                {"  "}keyword{"                      "}volume{"     "}kd{"\n"}
-                {"  "}open source seo{"              "}
-                <span className="t-bright">1,300</span>
-                {"      "}
-                <span className="t-dim">12</span>
-                {"\n"}
-                {"  "}open source seo tools{"        "}
-                <span className="t-bright">720</span>
-                {"        "}
-                <span className="t-dim">9</span>
-                {"\n"}
-                {"  "}self-hosted seo platform{"     "}
-                <span className="t-bright">210</span>
-                {"        "}
-                <span className="t-dim">4</span>
-                {"\n\n"}
-                <span className="t-orange">✓</span>
-                <span className="t-dim">
-                  {" "}
-                  Saved 3 keywords to your workspace.
-                </span>
-                {"\n"}
-                <span className="t-orange">↳</span>
-                <span className="t-dim"> View data in app: </span>
-                <span className="t-bright">app.openseo.so/keywords</span>
-              </code>
-            </pre>
-          </div>
+          <McpTerminal />
         </div>
       </Container>
     </section>
+  );
+}
+
+export function AgentIcons() {
+  return (
+    <div className="itc-agent-icons">
+      {MCP_CLIENTS.map(({ name, Icon }) => (
+        <span key={name} className="itc-agent-icon" title={name}>
+          <Icon aria-hidden="true" />
+          <span
+            style={{
+              clip: "rect(0 0 0 0)",
+              clipPath: "inset(50%)",
+              height: 1,
+              overflow: "hidden",
+              position: "absolute",
+              whiteSpace: "nowrap",
+              width: 1,
+            }}
+          >
+            {name}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export function McpTerminal() {
+  return (
+    <div className="itc-terminal">
+      <div className="itc-terminal-bar">
+        <span style={{ display: "flex", gap: 6 }} aria-hidden="true">
+          <span className="itc-terminal-dot" />
+          <span className="itc-terminal-dot" />
+          <span className="itc-terminal-dot" />
+        </span>
+        <span className="itc-terminal-label">claude · openseo mcp</span>
+      </div>
+      <pre>
+        <code>
+          <span className="t-orange">›</span> find and cluster keywords for{" "}
+          <span className="t-bright">openseo.so</span>
+          {"\n\n"}
+          <span className="t-dim">
+            ⏺ openseo.keyword_research(seed: &quot;open source seo&quot;)
+          </span>
+          {"\n"}
+          {"  "}keyword{"                      "}volume{"     "}kd{"\n"}
+          {"  "}open source seo{"              "}
+          <span className="t-bright">1,300</span>
+          {"      "}
+          <span className="t-dim">12</span>
+          {"\n"}
+          {"  "}open source seo tools{"        "}
+          <span className="t-bright">720</span>
+          {"        "}
+          <span className="t-dim">9</span>
+          {"\n"}
+          {"  "}self-hosted seo platform{"     "}
+          <span className="t-bright">210</span>
+          {"        "}
+          <span className="t-dim">4</span>
+          {"\n\n"}
+          <span className="t-orange">✓</span>
+          <span className="t-dim"> Saved 3 keywords to your workspace.</span>
+          {"\n"}
+          <span className="t-orange">↳</span>
+          <span className="t-dim"> View data in app: </span>
+          <span className="t-bright">app.openseo.so/keywords</span>
+        </code>
+      </pre>
+    </div>
   );
 }
 
@@ -909,7 +972,7 @@ function IconNotebook({ size = 22, className }: IconProps) {
   );
 }
 
-function IconReport({ size = 22, className }: IconProps) {
+export function IconReport({ size = 22, className }: IconProps) {
   return (
     <svg {...strokeProps(size, className)}>
       <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
@@ -946,7 +1009,7 @@ const BEYOND_DATA = [
   },
 ];
 
-function BeyondDataSection() {
+export function BeyondDataSection() {
   return (
     <section className="itc-section">
       <Container>
@@ -1005,7 +1068,7 @@ function BeyondDataSection() {
 
 // ─── Open source ─────────────────────────────────────────────────────
 
-function OpenSourceSection() {
+export function OpenSourceSection() {
   return (
     <section className="itc-section itc-section-open-source">
       <Container>
@@ -1037,7 +1100,8 @@ function OpenSourceSection() {
             Star on GitHub
           </a>
           <a href="/open-source-seo" className="itc-textlink">
-            Why Open Source? <IconArrowRight size={15} className="itc-arrow" />
+            The open source alternative to Semrush and Ahrefs{" "}
+            <IconArrowRight size={15} className="itc-arrow" />
           </a>
         </div>
       </Container>
@@ -1102,21 +1166,11 @@ export function LandingPage() {
     <div className="itc">
       <Hero />
       <McpSection />
-      <Testimonial />
+      {hasTrustpilotReviews ? <TrustpilotSection /> : <Testimonials />}
       <BeyondDataSection />
       <OpenSourceSection />
       <ProductSection />
       <Footer />
-      <a
-        href={DISCORD_URL}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="itc-discord"
-        aria-label="Join the OpenSEO Discord"
-      >
-        <IconDiscord size={18} />
-        <span>Discord</span>
-      </a>
     </div>
   );
 }

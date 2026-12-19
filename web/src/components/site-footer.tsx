@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { PrivacyChoicesLink } from "@/components/privacy-choices";
 import { SocialLinks } from "@/components/social-links";
 import { featureGroups } from "@/lib/feature-pages";
 import { freeToolList } from "@/lib/free-tools/tool-pages";
@@ -16,6 +17,9 @@ export function SiteFooter({ className }: { className?: string }) {
       <Link to="/" className="text-sm font-semibold text-neutral-900">
         OpenSEO
       </Link>
+      <p className="mt-1">
+        Part of <a href="https://everyapp.com">EveryApp</a>
+      </p>
 
       <div className="mt-6 grid grid-cols-2 gap-8 md:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]">
         <div>
@@ -38,6 +42,7 @@ export function SiteFooter({ className }: { className?: string }) {
               <Link to="/google-search-console-mcp">
                 Google Search Console MCP
               </Link>
+              <Link to="/keyword-research-mcp">Keyword Research MCP</Link>
             </div>
           </div>
 
@@ -49,6 +54,7 @@ export function SiteFooter({ className }: { className?: string }) {
               <Link to="/semrush-pricing">Semrush pricing</Link>
               <Link to="/ahrefs-alternative">Ahrefs alternative</Link>
               <Link to="/ahrefs-pricing">Ahrefs pricing</Link>
+              <Link to="/ahrefs-free-trial">Ahrefs free trial</Link>
             </div>
           </div>
         </div>
@@ -59,7 +65,7 @@ export function SiteFooter({ className }: { className?: string }) {
             <a href="/docs/mcp">MCP</a>
             <a href="/docs/skills">Skills</a>
             <Link to="/library">Strategy Library</Link>
-            <Link to="/open-source-seo">Why Open Source?</Link>
+            <Link to="/open-source-seo">Open Source</Link>
             <Link to="/blogs">Blog</Link>
             <a href="/docs">Docs</a>
           </div>
@@ -84,6 +90,7 @@ export function SiteFooter({ className }: { className?: string }) {
           <p className="font-semibold text-neutral-900">Company</p>
           <div className="mt-2 flex flex-col gap-1.5">
             <Link to="/about">About</Link>
+            <Link to="/careers">Careers</Link>
             <Link to="/why-openseo">Why OpenSEO</Link>
             <Link to="/support">Support</Link>
             <Link to="/roadmap">Roadmap</Link>
@@ -104,6 +111,7 @@ export function SiteFooter({ className }: { className?: string }) {
             </a>
             <Link to="/privacy">Privacy</Link>
             <Link to="/terms-and-conditions">Terms</Link>
+            <PrivacyChoicesLink />
           </div>
         </div>
       </div>

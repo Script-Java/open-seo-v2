@@ -1,8 +1,10 @@
 import { env } from "cloudflare:workers";
 import {
   getContactNameParts,
+  sendLoopsEvent,
   updateLoopsContact,
 } from "@/server/email/loops-client";
+import type { WeeklyReportEventProperties } from "@/server/features/weekly-report/weeklyReportContent";
 
 const LOOPS_TRANSACTIONAL_URL = "https://app.loops.so/api/v1/transactional";
 
@@ -40,17 +42,21 @@ async function sendLoopsTransactionalEmail({
   email,
   transactionalId,
   dataVariables,
+  idempotencyKey,
 }: {
   apiKey: string;
   email: string;
   transactionalId: string;
-  dataVariables: Record<string, string>;
+  dataVariables: Record<string, string | Record<string, string>[]>;
+  /** Loops refuses a repeat within 24 hours with 409, which counts as sent. */
+  idempotencyKey?: string;
 }) {
   const response = await fetch(LOOPS_TRANSACTIONAL_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`,
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
     },
     body: JSON.stringify({
       transactionalId,
@@ -61,7 +67,7 @@ async function sendLoopsTransactionalEmail({
     signal: AbortSignal.timeout(10_000),
   });
 
-  if (response.ok) {
+  if (response.ok || (idempotencyKey && response.status === 409)) {
     return;
   }
 
@@ -82,10 +88,12 @@ export async function upsertHostedSignupContact({
   userId,
   email,
   name,
+  productUpdates,
 }: {
   userId: string;
   email: string;
   name?: string | null;
+  productUpdates: boolean;
 }) {
   const apiKey = getOptionalEnv("LOOPS_API_KEY");
 
@@ -96,6 +104,13 @@ export async function upsertHostedSignupContact({
     return;
   }
 
+  const listId = getOptionalEnv("LOOPS_PRODUCT_UPDATES_LIST_ID");
+  if (!listId) {
+    console.warn(
+      "Skipping the Loops product updates list at signup: LOOPS_PRODUCT_UPDATES_LIST_ID is not set",
+    );
+  }
+
   await updateLoopsContact({
     apiKey,
     payload: {
@@ -104,8 +119,46 @@ export async function upsertHostedSignupContact({
       source: "openseo-signup",
       userGroup: "app-user",
       ...getContactNameParts(name),
+      // Only ever adds: someone who joined the list through the website's
+      // newsletter form stays on it until they turn updates off in the app.
+      ...(listId && productUpdates ? { mailingLists: { [listId]: true } } : {}),
     },
     logContext: { action: "signup-contact-sync" },
+  });
+}
+
+/** Adds the contact to the product updates list or removes it. Turning
+ *  updates off leaves `subscribed` alone, because lifecycle emails depend on
+ *  it; turning them on also resubscribes a contact who once unsubscribed from
+ *  everything, since Loops won't email list members who are unsubscribed. */
+export async function updateProductUpdatesSubscription({
+  userId,
+  email,
+  optIn,
+}: {
+  userId: string;
+  email: string;
+  optIn: boolean;
+}) {
+  const apiKey = getOptionalEnv("LOOPS_API_KEY");
+  const listId = getOptionalEnv("LOOPS_PRODUCT_UPDATES_LIST_ID");
+
+  if (!apiKey || !listId) {
+    console.warn(
+      "Skipping Loops product updates sync: LOOPS_API_KEY or LOOPS_PRODUCT_UPDATES_LIST_ID is not set",
+    );
+    return;
+  }
+
+  await updateLoopsContact({
+    apiKey,
+    payload: {
+      email,
+      userId,
+      mailingLists: { [listId]: optIn },
+      ...(optIn ? { subscribed: true } : {}),
+    },
+    logContext: { action: "product-updates-sync" },
   });
 }
 
@@ -175,5 +228,52 @@ export async function sendHostedPasswordResetEmail({
       appName: "OpenSEO",
       resetUrl,
     },
+  });
+}
+
+/** Tells the person their account will be deleted and how to stop it, which
+ *  also warns them if someone else made the request. */
+export async function sendAccountDeletionScheduledEmail({
+  email,
+  deletionDate,
+}: {
+  email: string;
+  /** As the email shows it, e.g. "November 16, 2026". */
+  deletionDate: string;
+}) {
+  await sendLoopsTransactionalEmail({
+    apiKey: getRequiredEnv("LOOPS_API_KEY"),
+    email,
+    transactionalId: getRequiredEnv("LOOPS_TRANSACTIONAL_ACCOUNT_DELETION_ID"),
+    dataVariables: { deletionDate },
+  });
+}
+
+/** The weekly Search Console report's Loops workflow settings, or null until
+ *  both are set: the cron sends nothing before the Loops workflow is started. */
+export function getWeeklyReportEventConfig() {
+  const apiKey = getOptionalEnv("LOOPS_API_KEY");
+  const eventName = getOptionalEnv("LOOPS_WEEKLY_REPORT_EVENT_NAME");
+  return apiKey && eventName ? { apiKey, eventName } : null;
+}
+
+export async function sendWeeklyReportEvent(input: {
+  config: { apiKey: string; eventName: string };
+  userId: string;
+  email: string;
+  idempotencyKey: string;
+  eventProperties: WeeklyReportEventProperties;
+}) {
+  return sendLoopsEvent({
+    apiKey: input.config.apiKey,
+    idempotencyKey: input.idempotencyKey,
+    retryRateLimit: true,
+    payload: {
+      email: input.email,
+      userId: input.userId,
+      eventName: input.config.eventName,
+      eventProperties: input.eventProperties,
+    },
+    logContext: { action: "weekly-report" },
   });
 }

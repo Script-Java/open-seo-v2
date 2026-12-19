@@ -1,3 +1,4 @@
+import { APIError } from "better-auth/api";
 import { organization } from "better-auth/plugins";
 import { baseAuthOptions } from "@/lib/auth-options";
 import { orgAccessControl, orgRoles } from "@/lib/org-permissions";
@@ -11,13 +12,26 @@ export function createBaseAuthConfig(options?: {
 }) {
   return {
     ...baseAuthOptions,
+    // These list invitations, with the ids that accept them, to any member or
+    // to anyone signed in with an invited address. Where sign-up doesn't
+    // verify the email (password mode), a member could sign up as an invitee
+    // and accept an admin invitation. The team tab reads invitations through
+    // getTeam, which shows them only to members who can invite; server-side
+    // auth.api calls don't go through these routes.
+    disabledPaths: [
+      "/organization/get-full-organization",
+      "/organization/list-invitations",
+      "/organization/list-user-invitations",
+    ],
     advanced: {
       ipAddress: {
         // On Cloudflare Workers the client IP arrives in CF-Connecting-IP;
         // x-forwarded-for (better-auth's default) is absent, so without this
         // getIp() returns null and rate limiting is silently skipped on every
-        // /api/auth endpoint. Header lookup is case-insensitive.
-        ipAddressHeaders: ["cf-connecting-ip"],
+        // /api/auth endpoint. Header lookup is case-insensitive. The
+        // standalone Docker edition's Nginx strips CF-Connecting-IP and sets
+        // X-Real-IP instead (deploy/standalone/nginx.conf).
+        ipAddressHeaders: ["cf-connecting-ip", "x-real-ip"],
       },
       // Better Auth writes the OAuth state verification row with a 10-minute
       // expiry but sets the matching signed cookie with maxAge 300, and checks
@@ -57,11 +71,24 @@ export function createBaseAuthConfig(options?: {
         // a credit-farming loop. Deletion stays a support action.
         disableOrganizationDeletion: true,
         invitationExpiresIn: INVITATION_EXPIRES_IN_SECONDS,
+        // Replace the old link and its grants when an invite is sent again.
+        cancelPendingInvitationsOnReInvite: true,
         // DB-backed bound on outstanding pending invitations per org — the
         // only rate control that actually holds on Workers (in-memory rate
         // limiting is per-isolate).
         invitationLimit: 20,
-        ...options?.organization,
+        organizationHooks: {
+          ...options?.organization?.organizationHooks,
+          // The unique default slug ties a workspace to its founder even
+          // after transferring ownership. Only the display name is editable.
+          beforeUpdateOrganization: async ({ organization: changes }) => {
+            if (changes.slug !== undefined) {
+              throw new APIError("BAD_REQUEST", {
+                message: "The workspace identifier cannot be changed.",
+              });
+            }
+          },
+        },
       }),
     ],
   };

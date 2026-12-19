@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Circle } from "lucide-react";
+import { CheckCircleIcon, CircleIcon } from "@phosphor-icons/react";
 import { Button } from "@/client/components/ui/button";
 import { GoogleGlyph } from "@/client/features/gsc/GoogleGlyph";
 import { GoogleLinkErrorAlert } from "@/client/features/integrations/GoogleLinkErrorAlert";
@@ -41,9 +41,9 @@ export function GoogleConnectionTest({ enabled }: { enabled: boolean }) {
           >
             <div className="flex items-center gap-2 text-sm">
               {authorized ? (
-                <CheckCircle2 className="size-4 text-success" />
+                <CheckCircleIcon className="size-4 text-success" />
               ) : (
-                <Circle className="size-4 text-muted-foreground/50" />
+                <CircleIcon className="size-4 text-muted-foreground/50" />
               )}
               <span>{label}</span>
               <span className="text-xs text-muted-foreground">

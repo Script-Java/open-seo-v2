@@ -10,16 +10,13 @@ import {
   type DataforseoItemsTask,
   type DataforseoResponseLike,
   type DataforseoTaskLike,
+  failedResponseError,
 } from "@/server/lib/dataforseo/envelope";
 import { AppError } from "@/server/lib/errors";
 
 // Consumers pick fields generically (pickRowFields), so listing rows stay an
 // untyped record.
 type BusinessListingItem = Record<string, unknown>;
-
-// task_post creates a billed task. A 5xx does not prove the provider skipped
-// the charge, so those posts must never be replayed.
-const NO_RETRY = { maxServerErrorRetries: 0 } as const;
 
 /**
  * Location + language for the Google business_data endpoints. They accept
@@ -213,7 +210,6 @@ export async function postGoogleReviewsTask(
             priority: TASK_PRIORITY_HIGH,
           },
         ],
-        NO_RETRY,
       ),
     );
   }
@@ -232,7 +228,6 @@ export async function postGoogleReviewsTask(
           priority: TASK_PRIORITY_HIGH,
         },
       ],
-      NO_RETRY,
     ),
   );
 }
@@ -252,7 +247,6 @@ export async function postMyBusinessUpdatesTask(
           priority: TASK_PRIORITY_HIGH,
         },
       ],
-      NO_RETRY,
     ),
   );
 }
@@ -278,10 +272,7 @@ export async function fetchBusinessDataTaskResult(input: {
 
   const task = response?.tasks?.[0];
   if (!response || response.status_code !== 20000 || !task) {
-    throw new AppError(
-      "INTERNAL_ERROR",
-      response?.status_message || "DataForSEO task_get failed",
-    );
+    throw failedResponseError(response, "DataForSEO task_get failed");
   }
 
   if (isTaskInProgress(task)) return { status: "pending", result: null };

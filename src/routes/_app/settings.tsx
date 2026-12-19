@@ -1,9 +1,14 @@
-import { createFileRoute, Outlet } from "@tanstack/react-router";
-import { NavTab, NavTabs } from "@/client/components/NavTabs";
-import { PageHeader } from "@/client/components/PageHeader";
-import { isHostedClientAuthMode } from "@/lib/auth-mode";
+import { createFileRoute, Link, Outlet } from "@tanstack/react-router";
+import { isHostedClientAuthMode, usesBetterAuthClient } from "@/lib/auth-mode";
+import { pageHead } from "@/client/lib/pageHead";
+import {
+  NavSeg,
+  navLinkActive,
+  WorkspacePage,
+} from "@/client/features/settings/optic/layout";
 
 export const Route = createFileRoute("/_app/settings")({
+  head: () => pageHead("Settings"),
   component: SettingsLayout,
 });
 
@@ -11,38 +16,40 @@ export const Route = createFileRoute("/_app/settings")({
 // signed-in user (theme, API keys, analytics); Organization = the active org
 // (team). Billing keeps its own page — it's linked from paywalls all over.
 function SettingsLayout() {
-  const tabs = [
-    { to: "/settings" as const, label: "Personal", exact: true },
-    // Self-host operators manage provider keys in-app; hosted provisions them.
-    ...(isHostedClientAuthMode()
-      ? []
-      : [{ to: "/settings/integrations" as const, label: "Integrations" }]),
-    // Self-host has no memberships — the organization tab would 404.
-    ...(isHostedClientAuthMode()
-      ? [{ to: "/settings/organization" as const, label: "Organization" }]
-      : []),
-  ];
+  // Access / no-auth self-host has no memberships — the organization tab
+  // would 404.
+  const hasOrganization = usesBetterAuthClient();
+  // Self-host operators manage provider keys in-app; hosted provisions them.
+  const hasIntegrations = !isHostedClientAuthMode();
 
   return (
-    <div className="h-full overflow-auto px-4 py-4 pb-24 md:px-6 md:py-6 md:pb-8">
-      <div className="mx-auto max-w-7xl space-y-8">
-        <div className="space-y-4">
-          <PageHeader title="Settings" />
-          <NavTabs label="Settings sections">
-            {tabs.map((tab) => (
-              <NavTab
-                key={tab.to}
-                to={tab.to}
-                activeOptions={{ exact: tab.exact ?? false }}
-              >
-                {tab.label}
-              </NavTab>
-            ))}
-          </NavTabs>
-        </div>
-
-        <Outlet />
-      </div>
-    </div>
+    <WorkspacePage
+      title="Settings"
+      nav={
+        hasOrganization || hasIntegrations ? (
+          <NavSeg label="Settings sections">
+            <Link
+              to="/settings"
+              activeOptions={{ exact: true }}
+              activeProps={navLinkActive}
+            >
+              Personal
+            </Link>
+            {hasIntegrations ? (
+              <Link to="/settings/integrations" activeProps={navLinkActive}>
+                Integrations
+              </Link>
+            ) : null}
+            {hasOrganization ? (
+              <Link to="/settings/organization" activeProps={navLinkActive}>
+                Organization
+              </Link>
+            ) : null}
+          </NavSeg>
+        ) : null
+      }
+    >
+      <Outlet />
+    </WorkspacePage>
   );
 }

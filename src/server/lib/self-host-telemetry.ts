@@ -8,12 +8,11 @@ import {
   gscConnections,
   projects,
   rankTrackingKeywords,
-  samSessions,
   savedKeywords,
   telemetryState,
   user,
 } from "@/db/schema";
-import { getAuthMode } from "@/lib/auth-mode";
+import { getAuthMode, isEveryAppAuthMode } from "@/lib/auth-mode";
 import {
   getOptionalEnvValue,
   isHostedServerAuthMode,
@@ -66,7 +65,6 @@ type HeartbeatCounts = {
   rankTrackingKeywordCount: number;
   savedKeywordCount: number;
   gscConnected: boolean;
-  samChatUsed: boolean;
 };
 
 type HeartbeatProperties = HeartbeatCounts & {
@@ -125,6 +123,8 @@ function isNonProductionBuild() {
 
 async function telemetryIsDisabled() {
   if (await isHostedServerAuthMode()) return true;
+  // Off on Every App installs for now.
+  if (isEveryAppAuthMode(await getOptionalEnvValue("AUTH_MODE"))) return true;
   if (
     isTelemetryOptOutValue(
       await getOptionalEnvValue("OPENSEO_TELEMETRY_DISABLED"),
@@ -204,7 +204,6 @@ async function collectCounts(): Promise<HeartbeatCounts> {
     [rankKeywordRow],
     [savedKeywordRow],
     [gscRow],
-    [samRow],
   ] = await Promise.all([
     db.select({ value: count() }).from(user),
     db.select({ value: count() }).from(projects),
@@ -212,7 +211,6 @@ async function collectCounts(): Promise<HeartbeatCounts> {
     db.select({ value: count() }).from(rankTrackingKeywords),
     db.select({ value: count() }).from(savedKeywords),
     db.select({ value: count() }).from(gscConnections),
-    db.select({ value: count() }).from(samSessions),
   ]);
 
   return {
@@ -222,7 +220,6 @@ async function collectCounts(): Promise<HeartbeatCounts> {
     rankTrackingKeywordCount: rankKeywordRow?.value ?? 0,
     savedKeywordCount: savedKeywordRow?.value ?? 0,
     gscConnected: (gscRow?.value ?? 0) > 0,
-    samChatUsed: (samRow?.value ?? 0) > 0,
   };
 }
 

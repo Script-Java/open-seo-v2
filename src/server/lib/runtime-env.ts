@@ -1,4 +1,8 @@
-import { isHostedAuthMode } from "@/lib/auth-mode";
+import {
+  isEveryAppAuthMode,
+  isHostedAuthMode,
+  usesBetterAuth,
+} from "@/lib/auth-mode";
 import {
   getCachedIntegrationSetting,
   isIntegrationSettingKey,
@@ -82,6 +86,14 @@ export async function isHostedServerAuthMode(): Promise<boolean> {
   return isHostedAuthMode(await getOptionalEnvValue("AUTH_MODE"));
 }
 
+export async function isEveryAppServerAuthMode(): Promise<boolean> {
+  return isEveryAppAuthMode(await getOptionalEnvValue("AUTH_MODE"));
+}
+
+export async function usesBetterAuthServer(): Promise<boolean> {
+  return usesBetterAuth(await getOptionalEnvValue("AUTH_MODE"));
+}
+
 // Hosted deployments provision every integration key themselves; the in-app
 // settings exist for self-hosters.
 function integrationSettingsEnabled(env: object): boolean {
@@ -93,7 +105,7 @@ function getKv(env: object): KvLike | undefined {
   return isKvLike(kv) ? kv : undefined;
 }
 
-async function getWorkersEnv(): Promise<Record<string, unknown> | null> {
+export async function getWorkersEnv(): Promise<Record<string, unknown> | null> {
   if (!workersEnvPromise) {
     workersEnvPromise = loadWorkersEnv();
   }

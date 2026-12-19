@@ -14,10 +14,13 @@ vi.mock("@/server/auth/repositories/AuthRepository", () => ({
   AuthRepository: mocks,
 }));
 
-// Referral pin repair is fire-and-forget KV bookkeeping; mocking it keeps
-// `cloudflare:workers` out of this module graph.
+// Referral and ad pin repair is fire-and-forget KV bookkeeping; mocking them
+// keeps `cloudflare:workers` out of this module graph.
 vi.mock("@/server/referrals/dub", () => ({
   markDubReferredOrganization: vi.fn(),
+}));
+vi.mock("@/server/referrals/meta", () => ({
+  markMetaSignupOrganization: vi.fn(),
 }));
 
 describe("resolveSignInHostedOrganization", () => {
@@ -48,6 +51,29 @@ describe("resolveSignInHostedOrganization", () => {
     await expect(
       resolveSignInHostedOrganization("user-1", createOrganization),
     ).resolves.toMatchObject({ organizationId: "org-new" });
+  });
+
+  // Billing invariant: each default org is a new billing customer with a
+  // free-plan grant, and the unique slug is what stops a second one. A user
+  // who left their org and renamed themselves must still collide.
+  it("keys the default organization slug on the user, not their name", async () => {
+    mocks.hasPendingInvitationForEmail.mockResolvedValue(false);
+    const createOrganization = vi.fn(async (_input: { slug: string }) => ({
+      id: "org-new",
+    }));
+
+    await resolveSignInHostedOrganization("user-1", createOrganization);
+    mocks.getHostedUser.mockResolvedValue({
+      id: "user-1",
+      email: "invitee@example.com",
+      name: "Renamed",
+    });
+    await resolveSignInHostedOrganization("user-1", createOrganization);
+
+    const [first, second] = createOrganization.mock.calls.map(
+      ([input]) => input.slug,
+    );
+    expect(second).toBe(first);
   });
 
   // An existing membership always wins — the pending-invite check only

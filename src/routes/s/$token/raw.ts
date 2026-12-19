@@ -6,6 +6,8 @@ import {
   sharesEnabled,
 } from "@/server/features/reports/shareAccess";
 import { captureServerEvent } from "@/server/lib/posthog";
+import { parseReportGrids } from "@/server/features/reports/reportGridData";
+import { createReportMapGrants } from "@/server/features/reports/reportMapGrant";
 import { reportDocumentResponse, textResponse } from "@/shared/report-sandbox";
 import { sharePath } from "@/shared/report-share";
 
@@ -91,6 +93,12 @@ async function handleSharedReportRequest(
     report.id,
   );
   if (html === null) return notShared();
+  const document = parseReportGrids(html);
+  if (!document)
+    return textResponse(
+      "This report has invalid rank grid data. Ask the author to correct it and save again.",
+      422,
+    );
 
   waitUntil(
     (async () => {
@@ -102,8 +110,10 @@ async function handleSharedReportRequest(
           report_id: report.id,
           project_id: report.projectId,
           skill: report.skill,
-          // Kept so link-preview bots can be excluded from the count.
-          user_agent: request.headers.get("User-Agent"),
+          // Browsers framing the report send Sec-Fetch-Dest; link-preview
+          // bots generally don't, so this excludes them from the count
+          // without recording the viewer's user agent.
+          from_browser: dest === "iframe",
           // Readers are anonymous and stay that way: no person profile is
           // created for a share pseudonym.
           $process_person_profile: false,
@@ -112,9 +122,10 @@ async function handleSharedReportRequest(
     })(),
   );
 
-  return reportDocumentResponse(html, {
+  return reportDocumentResponse(document.html, {
     cacheControl: EDGE_CACHE_CONTROL,
     noindex: true,
+    mapGrants: await createReportMapGrants(document.blocks),
   });
 }
 

@@ -45,7 +45,6 @@ const authContext: ToolAuthContext = {
   userEmail: "user@example.com",
   organizationId: "org-1",
   role: "owner",
-  orgScope: "pinned",
   clientId: "client-1",
   scopes: ["mcp"],
   baseUrl: "https://app.openseo.so",
@@ -98,13 +97,26 @@ describe("instrumentMcpToolHandler", () => {
     expect(mocks.recordExternalMcpToolCall).not.toHaveBeenCalled();
   });
 
-  it("explains an out-of-credits call to the agent instead of the bare code", async () => {
+  it("explains an out-of-credits call to the agent with a pricing link instead of the bare code", async () => {
     const wrapped = instrumentMcpToolHandler("demo", outputSchema, async () => {
       throw new AppError("INSUFFICIENT_CREDITS");
     });
 
     await expect(wrapped({}, toolContext)).rejects.toThrow(
-      "doesn't have enough credits for this request",
+      "This OpenSEO account doesn't have enough credits for this request. Retrying won't help until this account has more credits. Plans and what they include: https://openseo.so/pricing?utm_content=credits_refused",
+    );
+  });
+
+  it("gives a paid-plan refusal its own pricing link, after the tool's own message", async () => {
+    const wrapped = instrumentMcpToolHandler("demo", outputSchema, async () => {
+      throw new AppError(
+        "PAYMENT_REQUIRED",
+        "Prompt Explorer needs a paid OpenSEO plan",
+      );
+    });
+
+    await expect(wrapped({}, toolContext)).rejects.toThrow(
+      "Prompt Explorer needs a paid OpenSEO plan. Retrying won't help. Plans and what they include: https://openseo.so/pricing?utm_content=paid_gate",
     );
   });
 
@@ -133,7 +145,7 @@ describe("instrumentMcpToolHandler", () => {
       },
     });
     expect(mocks.recordExternalMcpToolCall).toHaveBeenCalledExactlyOnceWith(
-      "org-1",
+      authContext,
     );
   });
 

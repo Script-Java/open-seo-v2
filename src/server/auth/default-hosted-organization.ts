@@ -1,6 +1,7 @@
 import { AuthRepository } from "@/server/auth/repositories/AuthRepository";
 import { markDubReferredOrganization } from "@/server/referrals/dub";
-import { slugify, toHex } from "./org-slug";
+import { markMetaSignupOrganization } from "@/server/referrals/meta";
+import { toHex } from "./org-slug";
 
 type HostedUser = {
   id: string;
@@ -23,11 +24,12 @@ function getDefaultHostedOrganizationName(user: HostedUser) {
   return `${name}'s organization`;
 }
 
+// Keyed on the user id alone, never the editable display name: the slug is
+// unique, so a second default organization for the same user fails. A user
+// who hands their org to someone else and leaves would otherwise get a fresh
+// org, and a fresh free-plan credit grant, on every sign-in after a rename.
 function getDefaultHostedOrganizationSlug(user: HostedUser) {
-  const slugSource =
-    user.name?.trim() || user.email.split("@")[0] || "organization";
-  const suffix = toHex(user.id).slice(0, 12);
-  return `${slugify(slugSource)}-${suffix}`;
+  return `org-${toHex(user.id)}`;
 }
 
 async function getHostedUser(userId: string) {
@@ -119,14 +121,17 @@ async function createActiveHostedOrganization(
   return { organizationId, role: membership?.role ?? "owner" };
 }
 
-// On every resolution, not just org creation: the signup-time referral pin
-// can land after the org exists (email verification from another location,
-// or BYPASS_EMAIL_VERIFICATION creating the session inside the signup
-// transaction before user.create.after hooks flush), so later logins repair
-// the org pin. No-ops without a user pin, and only ever pins an org the user
-// founded — an invitee's membership never counts.
-async function repairDubReferralPin(userId: string) {
-  await markDubReferredOrganization(userId);
+// On every resolution, not just org creation: a signup-time referral or ad pin
+// can land after the org exists (email verification from another location, or
+// BYPASS_EMAIL_VERIFICATION creating the session inside the signup transaction
+// before user.create.after hooks flush), so later logins repair the org pins.
+// Both no-op without a user pin, and only ever pin an org the user founded —
+// an invitee's membership never counts.
+async function repairSignupAttributionPins(userId: string) {
+  await Promise.all([
+    markDubReferredOrganization(userId),
+    markMetaSignupOrganization(userId),
+  ]);
 }
 
 // Picks the org a hosted user should be working in: their last-active org if
@@ -140,30 +145,15 @@ export async function resolveActiveHostedOrganization(
 ): Promise<ActiveHostedOrganization> {
   const existing = await findExistingActiveOrganization(userId);
   if (existing) {
-    await repairDubReferralPin(userId);
+    await repairSignupAttributionPins(userId);
     return existing;
   }
   const created = await createActiveHostedOrganization(
     userId,
     createOrganization,
   );
-  await repairDubReferralPin(userId);
+  await repairSignupAttributionPins(userId);
   return created;
-}
-
-// Same as resolveActiveHostedOrganization, but never mints a default
-// organization. Used by API-key authentication: a user with no memberships has
-// no org to bill or authorize, so credentials should be rejected instead of
-// silently spinning up a new workspace.
-export async function resolveExistingActiveHostedOrganization(
-  userId: string,
-): Promise<ActiveHostedOrganization | null> {
-  const existing = await findExistingActiveOrganization(userId);
-  if (!existing) {
-    return null;
-  }
-  await repairDubReferralPin(userId);
-  return existing;
 }
 
 // Sign-in (session-create hook) variant: same resolution, except a user with
@@ -179,7 +169,7 @@ export async function resolveSignInHostedOrganization(
 ): Promise<ActiveHostedOrganization | null> {
   const existing = await findExistingActiveOrganization(userId);
   if (existing) {
-    await repairDubReferralPin(userId);
+    await repairSignupAttributionPins(userId);
     return existing;
   }
 
@@ -192,6 +182,6 @@ export async function resolveSignInHostedOrganization(
     userId,
     createOrganization,
   );
-  await repairDubReferralPin(userId);
+  await repairSignupAttributionPins(userId);
   return created;
 }
