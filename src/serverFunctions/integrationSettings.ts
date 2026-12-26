@@ -5,6 +5,7 @@ import { resetAuthInstance } from "@/lib/auth";
 import { Ga4ConnectionRepository } from "@/server/features/ga4/repositories/Ga4ConnectionRepository";
 import { GscConnectionRepository } from "@/server/features/gsc/repositories/GscConnectionRepository";
 import { ProjectRepository } from "@/server/features/projects/repositories/ProjectRepository";
+// oxlint-disable-next-line openseo/billing-imports -- free account endpoint, tests the saved key
 import { fetchUserData } from "@/server/lib/dataforseo/appendix";
 import { asAppError, AppError } from "@/server/lib/errors";
 import {
