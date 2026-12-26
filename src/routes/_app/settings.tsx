@@ -1,3 +1,5 @@
+import { useReadOnly } from "@/client/features/team/readOnly";
+import { CaretRightIcon } from "@phosphor-icons/react";
 import { createFileRoute, Link, Outlet } from "@tanstack/react-router";
 import { isHostedClientAuthMode, usesBetterAuthClient } from "@/lib/auth-mode";
 import { pageHead } from "@/client/lib/pageHead";
@@ -18,6 +20,7 @@ export const Route = createFileRoute("/_app/settings")({
 function SettingsLayout() {
   // Access / no-auth self-host has no memberships — the organization tab
   // would 404.
+  const readOnly = useReadOnly();
   const hasOrganization = usesBetterAuthClient();
   // Self-host operators manage provider keys in-app; hosted provisions them.
   const hasIntegrations = !isHostedClientAuthMode();
@@ -25,8 +28,16 @@ function SettingsLayout() {
   return (
     <WorkspacePage
       title="Settings"
+      actions={
+        !readOnly && (
+          <Link className="o-ws-link" to="/ai">
+            Agent setup
+            <CaretRightIcon aria-hidden />
+          </Link>
+        )
+      }
       nav={
-        hasOrganization || hasIntegrations ? (
+        (hasOrganization || hasIntegrations) && !readOnly ? (
           <NavSeg label="Settings sections">
             <Link
               to="/settings"

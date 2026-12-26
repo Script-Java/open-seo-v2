@@ -11,7 +11,7 @@ import {
   createGoogleAuthorizationUrl,
   GSC_INTEGRATION,
 } from "@/server/features/google/googleOAuth";
-import { hasOrgPermission } from "@/lib/org-permissions";
+import { canWorkInProjects, hasOrgPermission } from "@/lib/org-permissions";
 import { requireOrgPermission } from "@/server/auth/org-gate";
 import { captureServerEvent } from "@/server/lib/posthog";
 import { markOnboardingMilestone } from "@/server/email/onboarding-drip";
@@ -19,7 +19,9 @@ import { getPublicOrigin } from "@/server/mcp/public-origin";
 import { captureMetaSetupStep, MetaSetupEvent } from "@/server/referrals/meta";
 import {
   requireAuthenticatedContext,
+  requireAuthenticatedRead,
   requireProjectContext,
+  requireProjectRead,
 } from "@/serverFunctions/middleware";
 
 const projectScopedSchema = z.object({ projectId: z.string().min(1) });
@@ -35,13 +37,13 @@ const startLinkSchema = z.object({
 // where the user hasn't picked a project yet. The OAuth grant is per-account;
 // binding a property to a project happens later in Integrations.
 export const getGscGrantStatus = createServerFn({ method: "GET" })
-  .middleware(requireAuthenticatedContext)
+  .middleware(requireAuthenticatedRead)
   .handler(async ({ context }) => {
     return { connected: await GscService.userHasGrant(context.userId) };
   });
 
 export const getGscConnection = createServerFn({ method: "POST" })
-  .middleware(requireProjectContext)
+  .middleware(requireProjectRead)
   .validator(projectScopedSchema)
   .handler(async ({ context }) => {
     const [connection, currentUserHasGrant, googleOAuthConfigured] =
@@ -58,7 +60,9 @@ export const getGscConnection = createServerFn({ method: "POST" })
       siteUrl: connection?.siteUrl ?? null,
       platform: connection?.platform ?? null,
       platformHandle: connection?.platformHandle ?? null,
-      connectedByEmail: connection?.connectedAccountEmail ?? null,
+      connectedByEmail: canWorkInProjects(context.role)
+        ? (connection?.connectedAccountEmail ?? null)
+        : null,
       connectedAt: connection?.createdAt ?? null,
     };
   });
